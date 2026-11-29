@@ -7,9 +7,15 @@ Photos that already have a date are left alone, unless you choose to redo them.
 
 ## Install (Debian, Ubuntu, Mint and other Debian-based systems)
 
+Download `photo-dater_<version>_all.deb` from the repository's **Releases** page. Then, in the folder you
+downloaded it to:
+
 ```bash
-sudo apt install ./photo-dater_1.0.0_all.deb
+sudo apt install ./photo-dater_*_all.deb
 ```
+
+This picks up whichever version you downloaded. If the folder has more than one, type the full filename
+instead, for example `./photo-dater_1.4.0_all.deb`.
 
 Use `apt` rather than `dpkg -i`: apt automatically installs what the app needs (ExifTool, Python Tkinter
 and the zenity folder picker). Afterwards **Photo Dater** is in your applications menu, and the
@@ -19,7 +25,8 @@ To remove it, run `sudo apt remove photo-dater`. Your photos aren't touched.
 
 ### Rebuilding the package
 
-If you change the code, run `./build-deb.sh 1.0.1` to build a new `.deb`, giving it a new version number.
+If you change the code, run `./build-deb.sh` to build a new `.deb` in this folder. It takes the version
+number from `__version__` in `photo_dater.py`.
 
 ## Install on a Mac
 
@@ -221,17 +228,18 @@ Every push to GitHub runs `.github/workflows/build.yml`:
 
 The `.deb`, `.dmg` and screenshots are saved with each run (open the repository's **Actions** tab).
 
-To publish a release with both installers attached, tag a version:
+To publish a new release with both installers attached:
 
-```bash
-git tag v1.4.0
-```
+1. Set the new version number in `__version__` at the top of `photo_dater.py` (for example `"1.5.0"`).
+   Commit and push it to `main`.
+2. On GitHub, open **Releases → Draft a new release**, type the matching tag (`v1.5.0`), choose
+   **Create new tag on publish** with target `main`, and click **Publish release**.
 
-```bash
-git push origin v1.4.0
-```
+Publishing the tag starts the build. It tests everything again and attaches the `.dmg` and `.deb` to the
+release, usually within a few minutes. If you prefer the command line, pushing a tag
+(`git tag v1.5.0` then `git push origin v1.5.0`) does the same thing.
 
-The version number comes from `__version__` in `photo_dater.py`.
+The tag and `__version__` should match. The installers are named after `__version__`.
 
 ## Files
 
