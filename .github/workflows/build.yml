@@ -10,6 +10,15 @@ permissions:
   contents: write   # needed to publish releases for version tags
 
 jobs:
+  authorship:
+    name: Commit authorship
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with: {fetch-depth: 0}   # check the whole history
+      - name: No commits authored as Claude, no Claude attribution
+        run: .github/scripts/check-authorship.sh
+
   linux:
     name: Linux (.deb)
     runs-on: ubuntu-24.04
@@ -84,7 +93,7 @@ jobs:
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, macos]
+    needs: [authorship, linux, macos]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
