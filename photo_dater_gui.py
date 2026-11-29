@@ -268,7 +268,7 @@ class App:
         self.busy = False
         s = load_settings()
 
-        root.title(APP_NAME)
+        root.title(f"{APP_NAME} {core.version_string()}")
         root.geometry(fit_to_screen(root, s.get("geometry", "1120x900")))
         root.minsize(min(860, root.winfo_screenwidth() - 40), min(600, root.winfo_screenheight() - 80))
         style = ttk.Style(root)

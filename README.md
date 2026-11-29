@@ -43,7 +43,9 @@ To remove it, run `sudo apt remove photo-dater`. Your photos aren't touched.
 
 If you change the code, run `./build-deb.sh` again and then step 2 above to install the new version over
 the old one. The script takes the version number from `__version__` in `photo_dater.py`, so raise
-that number when you make changes.
+that number when you make changes. To see exactly which build is installed, run `photo-dater --version`
+(or look at the window title): it shows the version and the git commit it was built from, e.g.
+`1.4.1 (build 78a8bfa)`.
 
 ## Install on a Mac
 

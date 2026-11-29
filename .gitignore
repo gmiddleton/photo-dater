@@ -3,3 +3,4 @@ __pycache__/
 *.deb
 photo_dater_report.csv
 *_original
+_build_info.py

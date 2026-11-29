@@ -24,6 +24,8 @@ cp "build/Image-ExifTool-${ET_VER}/exiftool" build/exiftool/
 cp -R "build/Image-ExifTool-${ET_VER}/lib" build/exiftool/
 /usr/bin/perl build/exiftool/exiftool -ver
 
+printf 'BUILD = "%s"\n' "$(git -C .. describe --always --dirty 2>/dev/null || true)" > build/_build_info.py
+
 echo "==> Building the app with PyInstaller"
 "$PY" -m venv build/venv
 build/venv/bin/pip install -q --upgrade pip

@@ -13,6 +13,9 @@ trap 'rm -rf "$BUILD"' EXIT
 
 # --- files ---------------------------------------------------------------
 install -Dm644 "$SRC/photo_dater.py"     "$PKG/usr/lib/photo-dater/photo_dater.py"
+# Record the exact code this package was built from (shown by "photo-dater --version" and the window title)
+BUILD_ID="$(git -C "$SRC" describe --always --dirty 2>/dev/null || true)"
+printf 'BUILD = "%s"\n' "$BUILD_ID" | install -Dm644 /dev/stdin "$PKG/usr/lib/photo-dater/_build_info.py"
 install -Dm644 "$SRC/photo_dater_gui.py" "$PKG/usr/lib/photo-dater/photo_dater_gui.py"
 
 install -Dm755 /dev/stdin "$PKG/usr/bin/photo-dater" <<'EOF'

@@ -34,7 +34,17 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-__version__ = "1.4.0"
+# Raise for every fix (1.4.2) or new feature (1.5.0) - see CLAUDE.md. Keep this line exactly
+# in this form: build-deb.sh, mac/PhotoDater.spec and mac/build-mac.sh read the number from it.
+__version__ = "1.4.1"
+try:  # the build scripts record which git commit a package was built from
+    from _build_info import BUILD as __build__
+except ImportError:
+    __build__ = ""
+
+
+def version_string() -> str:
+    return __version__ + (f" (build {__build__})" if __build__ else "")
 IS_MAC = sys.platform == "darwin"
 
 PHOTO_EXTS = {
@@ -849,7 +859,7 @@ def entry_point() -> int:
     if args and args[0] == "--version":
         et = find_exiftool()
         ver = subprocess.run([*et, "-ver"], capture_output=True, text=True).stdout.strip() if et else ""
-        print(f"photo-dater {__version__}  (ExifTool {ver or 'not found'}" + (f": {' '.join(et)})" if et else ")"))
+        print(f"photo-dater {version_string()}  (ExifTool {ver or 'not found'}" + (f": {' '.join(et)})" if et else ")"))
         return 0
     if not args or args[0] == "--gui":
         try:

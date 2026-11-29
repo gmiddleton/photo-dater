@@ -12,3 +12,14 @@
 - Never use Graham's personal email address in commits; use the GitHub no-reply address above.
 - The `Commit authorship` check in `.github/workflows/build.yml` fails the build if any commit breaks
   these rules.
+
+## Version numbers: raise them with every change
+
+- `__version__` in `photo_dater.py` is the single version number (the .deb, the Mac app and the
+  window title all read it). Keep that line in the form `__version__ = "X.Y.Z"`.
+- Every commit that changes how the app behaves must raise it, in the same commit:
+  - a **fix** raises the last number: `1.4.1` → `1.4.2`
+  - a **new feature** raises the middle number and resets the last: `1.4.2` → `1.5.0`
+- Changes to docs, tests or the build only don't need a new version.
+- Builds also record the git commit they came from, so `photo-dater --version` shows e.g.
+  `1.4.1 (build 78a8bfa)`.
