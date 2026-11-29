@@ -30,6 +30,8 @@ PHOTOS = {  # name: tags it already has
     "2011 edited.jpg": {"EXIF:ModifyDate": "2014:08:08 10:00:00"},
     "IMG_1998.JPG": {},
     "sub/1987/party.jpg": {},
+    # a year before 1900 in the name must win over a different year in the folder name
+    "sub/1980s scans/1880s c Unidentified girl (probably a Smith ancestor) tintype photo 1.jpg": {},
 }
 failures = []
 
@@ -72,7 +74,7 @@ def main() -> int:
         rc, out = run("--preview", "--use-folder-names")
         print(out)
         check("preview exits cleanly", rc == 0)
-        check("preview finds 3 photos to date", "3 photos will get a date" in out)
+        check("preview finds 4 photos to date", "4 photos will get a date" in out)
         check("preview suggests --redo-mismatched", "--redo-mismatched" in out)
         check("preview changes nothing", not tags("1998 Christmas.jpg").get("EXIF:DateTimeOriginal"))
 
@@ -108,7 +110,10 @@ def main() -> int:
               and t.get("EXIF:DateTimeOriginal") == "2011:01:01 12:00:00")
         check("camera number not used as a year", not tags("IMG_1998.JPG").get("EXIF:DateTimeOriginal"))
         check("folder name used for year", tags("sub/1987/party.jpg").get("EXIF:DateTimeOriginal", "").startswith("1987"))
-        check("backups were made", len(list(folder.rglob("*_original"))) == 5)
+        t = tags("sub/1980s scans/1880s c Unidentified girl (probably a Smith ancestor) tintype photo 1.jpg")
+        check("1880s tintype dated 1880 from its name, not 1980 from its folder",
+              t.get("EXIF:DateTimeOriginal") == "1880:01:01 12:00:00" and str(t.get("XMP:DateCreated")) == "1880")
+        check("backups were made", len(list(folder.rglob("*_original"))) == 6)
 
         rc, out = run("--preview", "--use-folder-names")
         check("second run has nothing to change", rc == 0 and "Nothing to change" in out)

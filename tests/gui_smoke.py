@@ -132,7 +132,7 @@ def App(root):
         app.filter.set("Will change")
         app.change_view()
         root.update()
-        check("write button counts 5 photos", "5 photos" in app.write_btn.cget("text"))
+        check("write button counts 6 photos", "6 photos" in app.write_btn.cget("text"))
         shot(root, "3-will-change")
         app.test_copies()   # "Test on copies" first
         wait(lambda: not app.busy and TEST_DIALOGS, step_tested)
@@ -158,6 +158,8 @@ def App(root):
         check("re-dated from name", tag("1998 scan.jpg", "EXIF:DateTimeOriginal") == "1998:01:01 12:00:00")
         check("IPTC date replaced too", tag("1998 scan.jpg", "IPTC:DateCreated") == "1998:01:01")
         check("typed date written", tag("IMG_1998.JPG", "EXIF:DateTimeOriginal") == "1998:07:01 12:00:00")
+        check("1880s tintype dated 1880, not 1980 from its folder",
+              tag("sub/1980s scans/1880s c Unidentified girl (probably a Smith ancestor) tintype photo 1.jpg", "EXIF:DateTimeOriginal") == "1880:01:01 12:00:00")
         check("excluded photo untouched", tag("2011 edited.jpg", "EXIF:DateTimeOriginal") is None)
         check("matching date untouched", tag("2005-06 ok.jpg", "EXIF:DateTimeOriginal") == "2005:06:14 15:00:00")
         shot(root, "4-done")

@@ -47,7 +47,7 @@ VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".3gp"}
 # Folders to never descend into (NAS thumbnail/recycle folders, hidden dirs).
 SKIP_DIR_PREFIXES = ("@", ".", "#recycle", "$RECYCLE")
 
-MIN_YEAR = 1900
+MIN_YEAR = 1826   # the earliest surviving photograph; old family photos and scans are welcome
 MAX_YEAR = dt.date.today().year
 
 # Camera file-number prefixes: "IMG_1998.jpg" is shot #1998, not the year 1998.
@@ -59,23 +59,24 @@ CAMERA_COUNTER = re.compile(
 SEP = r"[-_. ]?"
 # Full date + time:  20150612_143201, 2015-06-12 14.32.01
 RE_DATETIME = re.compile(
-    rf"(?<!\d)(?P<y>(?:19|20)\d\d){SEP}(?P<m>[01]\d){SEP}(?P<d>[0-3]\d)"
+    rf"(?<!\d)(?P<y>(?:18|19|20)\d\d){SEP}(?P<m>[01]\d){SEP}(?P<d>[0-3]\d)"
     rf"[-_. T]?(?P<H>[0-2]\d)[-_.:h]?(?P<M>[0-5]\d)[-_.:m]?(?P<S>[0-5]\d)(?!\d)"
 )
 # Full date:  20150612, 2015-06-12, 2015_06_12, 2015.06.12
 RE_DATE = re.compile(
-    rf"(?<!\d)(?P<y>(?:19|20)\d\d){SEP}(?P<m>[01]\d){SEP}(?P<d>[0-3]\d)(?!\d)"
+    rf"(?<!\d)(?P<y>(?:18|19|20)\d\d){SEP}(?P<m>[01]\d){SEP}(?P<d>[0-3]\d)(?!\d)"
 )
 # Year + month: 2004-07, 2004_07 (separator required, else "200407" is ambiguous)
-RE_YEAR_MONTH = re.compile(r"(?<!\d)(?P<y>(?:19|20)\d\d)[-_.](?P<m>[01]\d)(?!\d)")
-# Year on its own
-RE_YEAR = re.compile(r"(?<!\d)(?P<y>(?:19|20)\d\d)(?!\d)")
+RE_YEAR_MONTH = re.compile(r"(?<!\d)(?P<y>(?:18|19|20)\d\d)[-_.](?P<m>[01]\d)(?!\d)")
+# Year on its own (1880), or a decade (1880s, 1880's)
+RE_YEAR = re.compile(r"(?<!\d)(?P<y>(?:18|19|20)\d\d)(?!\d)")
+RE_DECADE_SUFFIX = re.compile(r"'?s(?![a-z])", re.IGNORECASE)
 
 
 @dataclass
 class Found:
     when: dt.datetime
-    precision: str  # "second", "day", "month", "year"
+    precision: str  # "second", "day", "month", "year", "decade"
     source: str     # the text it came from
 
 
@@ -105,16 +106,20 @@ def parse_date(text: str, default_month: int, default_day: int) -> tuple[Found |
         if when:
             return Found(when, "month", m.group(0)), ""
 
-    years, counters = [], 0
+    years, decades, counters = [], set(), 0
     for m in RE_YEAR.finditer(text):
         if CAMERA_COUNTER.search(text[: m.start()]):
             counters += 1
             continue  # IMG_1998 etc.
         if _valid(m["y"]):
             years.append(m["y"])
+            if m["y"].endswith("0") and RE_DECADE_SUFFIX.match(text, m.end()):
+                decades.add(m["y"])   # "1880s": the decade, written as its first year
     distinct = sorted(set(years))
     if len(distinct) == 1:
         y = distinct[0]
+        if y in decades:
+            return Found(_valid(y, default_month, default_day), "decade", f"{y}s"), ""
         return Found(_valid(y, default_month, default_day), "year", y), ""
     if len(distinct) > 1:
         return None, f"ambiguous: several years ({', '.join(distinct)})"
@@ -217,6 +222,8 @@ def matches_name(existing: str, found: Found) -> bool:
     if not have:
         return True
     w = found.when
+    if found.precision == "decade":   # any date in the 1880s matches "1880s"
+        return have[0] // 10 == w.year // 10
     want = {"year": (w.year,), "month": (w.year, w.month)}.get(found.precision, (w.year, w.month, w.day))
     n = min(len(have), len(want))
     return have[:n] == want[:n]
@@ -239,7 +246,7 @@ def nice_date(value: str) -> str:
 def xmp_date(f: Found) -> str:
     """XMP allows partial dates, so record the real precision there."""
     w = f.when
-    return {"year": f"{w:%Y}", "month": f"{w:%Y:%m}", "day": f"{w:%Y:%m:%d}",
+    return {"decade": f"{w:%Y}", "year": f"{w:%Y}", "month": f"{w:%Y:%m}", "day": f"{w:%Y:%m:%d}",
             "second": f"{w:%Y:%m:%d %H:%M:%S}"}[f.precision]
 
 
@@ -296,9 +303,15 @@ def describe_changes(row: dict, set_file_time: bool, backup: bool) -> list[Chang
             if key in tags:
                 out.append(Change(label, tag, tags[key], _value(kind, found), False, key))
     if set_file_time:
-        out.append(Change("File modified time", "FileModifyDate",
-                          tags.get("File:FileModifyDate", "")[:19], _value("exif", found), False,
-                          "File:FileModifyDate"))
+        old_ft = tags.get("File:FileModifyDate", "")[:19]
+        if found.when.year < 1902:
+            # File timestamps can't go back that far on many systems (they get clamped to Dec 1901),
+            # so leave it rather than write a wrong date. The photo's own dates above are still set.
+            out.append(Change("File modified time (can't be set before 1902)", "FileModifyDate",
+                              old_ft, None, True, "File:FileModifyDate"))
+        else:
+            out.append(Change("File modified time", "FileModifyDate", old_ft, _value("exif", found), False,
+                              "File:FileModifyDate"))
     if backup:
         out.append(Change("Backup copy", None, "", Path(row["file"]).name + "_original", False))
     return out
@@ -489,8 +502,9 @@ def plan(folder: Path, opts: Options, exiftool: str, progress=None):
             row["mismatch"] = bool(found) and not matches_name(old, found)
             row["action"] = "already dated"
             if found:
-                row["note"] = (f"name says {nice_date(_value('exif', found))[:{'year': 4, 'month': 7}.get(found.precision, 10)]}"
-                               if row["mismatch"] else "matches the name")
+                says = (found.source if found.precision == "decade" else
+                        nice_date(_value("exif", found))[:{"year": 4, "month": 7}.get(found.precision, 10)])
+                row["note"] = f"name says {says}" if row["mismatch"] else "matches the name"
             else:
                 row["note"] = "no date in the name"
             if found and (opts.redo == "all" or (opts.redo == "mismatched" and row["mismatch"])):
@@ -598,7 +612,11 @@ def describe_test_result(res: dict) -> str:
     taken = next((actual for label, _e, actual, _ok in res["checks"] if label.startswith("EXIF DateTimeOriginal")), "")
     if res["ok"]:
         what = "re-dated" if res["row"]["action"] == "will redo" else "dated"
-        return f"✓ {what}: date taken is now {nice_date(taken)}  ({good} of {len(res['checks'])} tags as previewed)"
+        src = res["row"]["from"]   # e.g. "filename: 1880s" or "folder '1980s scans': 1980"
+        where = "typed in" if src.startswith("typed") else "from " + src.replace(": ", " '", 1) + "'" \
+            if src.startswith("filename") else "from " + src.split(":")[0]
+        return (f"✓ {what}: date taken is now {nice_date(taken)} ({where}) "
+                f"- {good} of {len(res['checks'])} tags as previewed")
     wrong = [f"{label} is '{actual or 'empty'}', expected '{exp}'" for label, exp, actual, ok in res["checks"] if not ok]
     return "✗ not as previewed: " + "; ".join(wrong)
 
@@ -621,7 +639,8 @@ def write_report(rows: list[dict], path: Path, set_file_time=False, backup=True)
 def describe_date(row: dict) -> str:
     f: Found = row["_found"]
     shown = f"{f.when:%Y-%m-%d %H:%M:%S}" if f.precision == "second" else f"{f.when:%Y-%m-%d %H:%M}"
-    what = {"year": "year", "month": "year+month", "day": "date", "second": "date+time"}[f.precision]
+    what = {"decade": "decade", "year": "year", "month": "year+month", "day": "date",
+            "second": "date+time"}[f.precision]
     src = row["from"]
     if src.startswith("typed"):
         return f"{shown}   (typed in)"

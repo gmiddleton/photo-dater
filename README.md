@@ -141,12 +141,17 @@ You need write permission on the share.
 | Filename                     | Date written            |
 |------------------------------|-------------------------|
 | `1998 Christmas.jpg`         | 1998-01-01 12:00        |
+| `1880s c Smith ancestor tintype.jpg` | 1880-01-01 12:00 (a decade: "1880s" means the 1880s) |
+| `1885-06-12 wedding.jpg`     | 1885-06-12 12:00        |
 | `2004-07 Cornwall.jpg`       | 2004-07-01 12:00        |
 | `2011.08.03 beach.jpg`       | 2011-08-03 12:00        |
 | `IMG_20150612_143201.jpg`    | 2015-06-12 14:32:01     |
 | `Photos/1987/party.jpg`      | 1987-01-01 12:00 (from the folder name; you can turn this off) |
 | `IMG_1998.jpg`               | skipped (camera file number, not a year) |
 | `Holiday 1999-2001.jpg`      | skipped (two different years) |
+
+Years from 1826 (the oldest surviving photograph) up to today are recognised, so old family photos and
+scans work. A year in the filename always wins over a year in a folder name.
 
 When only the year is known, it uses 1 January by default; you can change this in the options.
 The time is set to noon, so a time-zone shift can't move a photo into a different year.
