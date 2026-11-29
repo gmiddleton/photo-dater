@@ -95,6 +95,10 @@ In the preview, show each tag's current value and new value for every file.
 .BR \-\-preview ", " \-\-dry\-run
 Only show the preview; never ask and never write.
 .TP
+.BI \-\-test " [FOLDER]"
+Try the changes on copies of one photo of each file type, in FOLDER (default: a new folder in
+~/Pictures), then read the copies back and check them. The original photos are not changed.
+.TP
 .B \-\-apply
 Write without asking (for scripts).
 .TP

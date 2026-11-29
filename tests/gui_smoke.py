@@ -67,6 +67,16 @@ class AutoDateDialog(g.SetDateDialog):
 
 
 g.SetDateDialog = AutoDateDialog
+TEST_DIALOGS = []
+
+
+class CapturedResults(g.TestResultsDialog):
+    def __init__(self, parent, results, test_dir):
+        super().__init__(parent, results, test_dir)
+        TEST_DIALOGS.append((self, results, test_dir))
+
+
+g.TestResultsDialog = CapturedResults
 
 tmp = tempfile.mkdtemp()
 folder = Path(tmp) / "photos"
@@ -124,6 +134,23 @@ def App(root):
         root.update()
         check("write button counts 5 photos", "5 photos" in app.write_btn.cget("text"))
         shot(root, "3-will-change")
+        app.test_copies()   # "Test on copies" first
+        wait(lambda: not app.busy and TEST_DIALOGS, step_tested)
+
+    def step_tested():
+        dialog, results, test_dir = TEST_DIALOGS[-1]
+        types = sorted(r["type"] for r in results)
+        check("test copied one photo per type and change (JPEG, JPEG re-date, PNG)",
+              types == ["JPEG", "JPEG", "PNG"] and len(list(Path(test_dir).iterdir())) == 3)
+        check("all test copies came out as previewed", all(r["ok"] for r in results))
+        check("test left the original photos untouched",
+              tag("1998 Christmas.jpg", "EXIF:DateTimeOriginal") is None
+              and tag("1998 scan.jpg", "EXIF:DateTimeOriginal") == "2015:03:03 09:00:00"
+              and not list(folder.rglob("*_original")))
+        shot(root, "3b-test-results")
+        dialog.destroy()
+        import shutil
+        shutil.rmtree(test_dir, ignore_errors=True)  # don't leave test folders in ~/Pictures
         app.write()
         wait(lambda: not app.busy, step2)
 

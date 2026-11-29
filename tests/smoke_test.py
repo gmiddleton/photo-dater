@@ -76,6 +76,22 @@ def main() -> int:
         check("preview suggests --redo-mismatched", "--redo-mismatched" in out)
         check("preview changes nothing", not tags("1998 Christmas.jpg").get("EXIF:DateTimeOriginal"))
 
+        test_dir = Path(tmp) / "test copies"
+        rc, out = run("--test", str(test_dir), "--redo-mismatched", "--use-folder-names")
+        print(out)
+        copies = sorted(p.name for p in test_dir.iterdir()) if test_dir.is_dir() else []
+        check("--test exits cleanly and says all copies came out as previewed",
+              rc == 0 and "came out exactly as previewed" in out)
+        check("--test made one copy per file type and change (JPEG new, JPEG re-date, PNG re-date)",
+              len(copies) == 3 and sum(c.endswith(".png") for c in copies) == 1)
+        t = json.loads(subprocess.run([*et, "-json", "-G0", "-EXIF:DateTimeOriginal", str(test_dir)],
+                                      capture_output=True, text=True).stdout or "[]")
+        check("--test copies have their new dates", len(t) == 3 and all(x.get("EXIF:DateTimeOriginal") for x in t))
+        check("--test left the originals untouched",
+              not tags("1998 Christmas.jpg").get("EXIF:DateTimeOriginal")
+              and tags("1998 scan.jpg").get("EXIF:DateTimeOriginal") == "2015:03:03 09:00:00"
+              and not list(folder.rglob("*_original")))
+
         rc, out = run("--apply", "--redo-mismatched", "--use-folder-names")
         print(out)
         check("apply exits cleanly", rc == 0)

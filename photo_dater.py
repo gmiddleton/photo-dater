@@ -274,6 +274,7 @@ class Change:
     old: str
     new: str | None      # None = left as it is
     guarded: bool        # True = only write if the tag is still empty (safety net)
+    key: str = ""        # how ExifTool reports the tag when reading it back (-G0), for checking
 
 
 def describe_changes(row: dict, set_file_time: bool, backup: bool) -> list[Change]:
@@ -287,16 +288,17 @@ def describe_changes(row: dict, set_file_time: bool, backup: bool) -> list[Chang
     for tag, key, label, kind, keep in WRITE_TAGS:
         old = tags.get(key, "")
         if old and (keep or not redo):
-            out.append(Change(label, tag, old, None, True))
+            out.append(Change(label, tag, old, None, True, key))
         else:
-            out.append(Change(label, tag, old, _value(kind, found), not old))
+            out.append(Change(label, tag, old, _value(kind, found), not old, key))
     if redo:
         for tag, key, label, kind in REDO_EXTRA_TAGS:
             if key in tags:
-                out.append(Change(label, tag, tags[key], _value(kind, found), False))
+                out.append(Change(label, tag, tags[key], _value(kind, found), False, key))
     if set_file_time:
         out.append(Change("File modified time", "FileModifyDate",
-                          tags.get("File:FileModifyDate", "")[:19], _value("exif", found), False))
+                          tags.get("File:FileModifyDate", "")[:19], _value("exif", found), False,
+                          "File:FileModifyDate"))
     if backup:
         out.append(Change("Backup copy", None, "", Path(row["file"]).name + "_original", False))
     return out
@@ -518,6 +520,89 @@ def mark_results(rows: list[dict], errors: list[tuple[str, str]]) -> None:
                 r["action"] = "written" if r["action"] == "will write" else "redone"
 
 
+# ---------------------------------------------------------------------------
+# Test on copies: try the changes on one photo of each type before the real run
+# ---------------------------------------------------------------------------
+
+def file_type(row: dict) -> str:
+    return row["_tags"].get("File:FileType") or Path(row["file"]).suffix.lstrip(".").upper() or "?"
+
+
+def pick_samples(rows: list[dict]) -> list[dict]:
+    """One photo of each file type that would get a date, plus one per type whose existing
+    date would be replaced (the riskier change), if there are any."""
+    picked, seen = [], set()
+    for r in rows:
+        if r["action"] in ("will write", "will redo"):
+            kind = (file_type(r), r["action"])
+            if kind not in seen:
+                seen.add(kind)
+                picked.append(r)
+    return sorted(picked, key=lambda r: (file_type(r), r["action"]))
+
+
+def default_test_folder() -> Path:
+    base = Path.home() / "Pictures"
+    if not base.is_dir():
+        base = Path.home()
+    return base / f"Photo Dater test {dt.datetime.now():%Y-%m-%d %H.%M.%S}"
+
+
+def test_on_copies(rows: list[dict], test_dir: Path, exiftool: list[str],
+                   set_file_time: bool = False, progress=None) -> list[dict]:
+    """Copy the sample photos into test_dir, write the planned changes into the COPIES only,
+    then read the copies back and check every tag. The original photos are never opened for
+    writing. Returns one result per sample:
+      {"type", "row", "copy", "changes", "error", "checks": [(label, expected, actual, ok)], "ok"}
+    """
+    samples = pick_samples(rows)
+    test_dir.mkdir(parents=True, exist_ok=True)
+    results, jobs = [], []
+    for i, r in enumerate(samples):
+        if progress:
+            progress("Copying test photos ...", i, len(samples))
+        src = Path(r["file"])
+        dest = test_dir / src.name
+        n = 2
+        while dest.exists():  # two samples with the same name from different folders
+            dest = test_dir / f"{src.stem} ({n}){src.suffix}"
+            n += 1
+        shutil.copy2(src, dest)
+        changes = describe_changes(r, set_file_time, backup=False)
+        jobs.append((str(dest), changes))
+        results.append({"type": file_type(r), "row": r, "copy": dest, "changes": changes})
+    if progress:
+        progress("Writing dates into the copies ...", 0, 0)
+    _, errors = write_dates(jobs, exiftool, backup=False)
+    failed = dict(errors)
+    after = read_metadata([res["copy"] for res in results], exiftool)
+    for res in results:
+        res["error"] = failed.get(str(res["copy"]), "")
+        tags = after.get(os.path.normpath(str(res["copy"]))) or {}
+        res["checks"] = []
+        for c in res["changes"]:
+            if not c.tag or not c.key:
+                continue
+            expected = c.old if c.new is None else c.new
+            actual = tags.get(c.key, "")
+            res["checks"].append((c.label, expected, actual, actual[:len(expected)] == expected))
+        res["ok"] = not res["error"] and bool(res["checks"]) and all(ok for *_, ok in res["checks"])
+    return results
+
+
+def describe_test_result(res: dict) -> str:
+    """One line for a test result, e.g. '✓ date taken is now 1998-01-01 12:00 (5 of 5 tags as previewed)'."""
+    if res["error"]:
+        return f"✗ couldn't be written: {res['error']}"
+    good = sum(1 for *_, ok in res["checks"] if ok)
+    taken = next((actual for label, _e, actual, _ok in res["checks"] if label.startswith("EXIF DateTimeOriginal")), "")
+    if res["ok"]:
+        what = "re-dated" if res["row"]["action"] == "will redo" else "dated"
+        return f"✓ {what}: date taken is now {nice_date(taken)}  ({good} of {len(res['checks'])} tags as previewed)"
+    wrong = [f"{label} is '{actual or 'empty'}', expected '{exp}'" for label, exp, actual, ok in res["checks"] if not ok]
+    return "✗ not as previewed: " + "; ".join(wrong)
+
+
 def write_report(rows: list[dict], path: Path, set_file_time=False, backup=True) -> None:
     fields = ["file", "action", "current_date", "new_date", "precision", "new_date_from", "changes", "note"]
     with open(path, "w", newline="", encoding="utf-8") as fh:
@@ -619,6 +704,9 @@ def main(argv=None) -> int:
     mode.add_argument("--preview", "--dry-run", action="store_true",
                       help="only show what would change; never ask, never write")
     mode.add_argument("--apply", action="store_true", help="write without asking for confirmation (for scripts)")
+    mode.add_argument("--test", nargs="?", const="", metavar="TEST_FOLDER", type=str,
+                      help="try the changes on COPIES of one photo of each type, in TEST_FOLDER "
+                           "(default: a new folder in ~/Pictures); your photos are not changed")
     redo = ap.add_mutually_exclusive_group()
     redo.add_argument("--redo-mismatched", action="store_true",
                       help="also re-date photos whose existing date doesn't match the date in their name")
@@ -684,6 +772,24 @@ def main(argv=None) -> int:
     if args.preview:
         print("\nPreview only - nothing was changed.")
         return 0
+    if args.test is not None:
+        test_dir = Path(args.test).expanduser() if args.test else default_test_folder()
+        results = test_on_copies(rows, test_dir, exiftool, args.set_file_time)
+        print("\n=== TEST ON COPIES - your original photos have not been changed ===")
+        redo_part = (", plus one per type whose existing date will be replaced"
+                     if any(r["row"]["action"] == "will redo" for r in results) else "")
+        print(f"Copied {len(results)} photo{'s' if len(results) != 1 else ''} (one of each type{redo_part}) to:\n"
+              f"  {test_dir}\n")
+        width = max(len(r["copy"].name) for r in results)
+        for res in results:
+            print(f"  {res['type']:<5} {res['copy'].name:<{width}}  {describe_test_result(res)}")
+        if all(r["ok"] for r in results):
+            print("\nAll test copies came out exactly as previewed. Open the test folder in your photo app to\n"
+                  "check them; when you're happy, run the same command without --test to do the real thing.")
+            return 0
+        print("\nSome test copies did NOT come out as previewed - check the messages above before running\n"
+              "on your real photos.")
+        return 1
     n_new, n_redo = c["will write"], c["will redo"]
     if not args.apply:
         if not sys.stdin.isatty():

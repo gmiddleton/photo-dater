@@ -90,7 +90,16 @@ On a Mac with Python from python.org, run `mac/build-mac.sh`. It writes `mac/dis
      its current value and its new value. Tags that are already set, such as an edit date, show as kept.
      The panel also lists the file-time change and the backup, if those options are on.
    - **Double-click** a photo to open it.
-4. When you're happy, click **Write changes to N photos** and confirm.
+4. **Optional but recommended: click Test on copies.** Photo Dater copies **one photo of each file type**
+   (for example one JPEG, one PNG and one HEIC) into a new test folder in your Pictures folder. If you're
+   replacing existing dates, it also copies one of those per type. It then writes the new dates into
+   **the copies only**, and reads them back to check every tag came out exactly as previewed.
+   - Your original photos are not touched.
+   - The results say ✓ or ✗ for each file type. A ✗ tells you which kind of file has a problem before
+     you run thousands of them.
+   - Click **Open test folder** to look at the copies in your photo app. You can delete the test folder
+     afterwards.
+5. When you're happy, click **Write changes to N photos** and confirm.
 
 **Save report…** saves the full list, with every change, as a spreadsheet (CSV).
 
@@ -201,6 +210,22 @@ Apply these changes to 7 photos? [y/N]
 If some photos already have a date that doesn't match their name, the preview lists a few, and
 `--redo-mismatched` will replace them (the preview shows `current -> new` first).
 
+Before running it for real on thousands of photos, you can try it on copies:
+
+```bash
+photo-dater /mnt/nas/photos --test
+```
+
+```
+=== TEST ON COPIES - your original photos have not been changed ===
+Copied 3 photos (one of each type) to:
+  /home/you/Pictures/Photo Dater test 2026-11-29 07.58.40
+
+  JPEG  1998 Christmas.jpg  ✓ dated: date taken is now 1998-01-01 12:00  (5 of 5 tags as previewed)
+  PNG   2005 garden.png     ✓ dated: date taken is now 2005-01-01 12:00  (5 of 5 tags as previewed)
+  TIFF  2007 scan.tif       ✓ dated: date taken is now 2007-01-01 12:00  (5 of 5 tags as previewed)
+```
+
 Add `--details` to see every tag's current and new value for each file:
 
 ```
@@ -217,6 +242,7 @@ Add `--details` to see every tag's current and new value for each file:
 |------|--------------|
 | `--details` | Show every tag change per file in the preview. |
 | `--preview` | Preview only. It never asks and never writes. |
+| `--test [FOLDER]` | Try the changes on **copies** of one photo of each file type, in `FOLDER` (by default a new folder in `~/Pictures`), then check them. Your photos are not changed. |
 | `--apply` | Write without asking. For scripts and scheduled jobs. |
 | `--show-all` | List every file. By default it shows the first 100 in each group. |
 | `--gui` | Open the app window on the folder instead. |

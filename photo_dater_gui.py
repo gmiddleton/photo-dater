@@ -52,7 +52,8 @@ HINTS = {
                      "select photos and click “Redo from name” or “Set date…”.",
     "Date doesn't match name": "These have a date that's different from the year in their name "
                                "(e.g. a 1998 photo with the date it was scanned).",
-    "Will change": "Everything that will be written when you click “Write changes”.",
+    "Will change": "Everything that will be written when you click “Write changes”. Not sure? Click "
+                   "“Test on copies” first: it tries one photo of each type on copies and leaves your photos alone.",
 }
 
 
@@ -201,6 +202,60 @@ class SetDateDialog(tk.Toplevel):
             self.destroy()
 
 
+def open_in_file_manager(path: Path) -> None:
+    opener = "open" if IS_MAC else "xdg-open"
+    if shutil.which(opener):
+        subprocess.Popen([opener, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+class TestResultsDialog(tk.Toplevel):
+    """Shows how the test copies came out, with a button to open the test folder."""
+
+    def __init__(self, parent, results: list[dict], test_dir: Path):
+        super().__init__(parent)
+        self.title("Test results")
+        self.transient(parent)
+        good = all(r["ok"] for r in results)
+        f = ttk.Frame(self, padding=16)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text=("✓  The test copies came out exactly as previewed" if good else
+                           "✗  Some test copies did not come out as previewed"),
+                  foreground="#26a269" if good else "#c01c28",
+                  font=("TkDefaultFont", BASE + 2, "bold")).pack(anchor="w")
+        ttk.Label(f, text="Your original photos have not been changed. The test copies are in:",
+                  foreground="#555").pack(anchor="w", pady=(4, 0))
+        ttk.Label(f, text=str(test_dir), font="TkFixedFont").pack(anchor="w", pady=(2, 10))
+
+        box = tk.Text(f, height=min(16, 2 * len(results)), width=96, wrap="word", relief="flat",
+                      background="#fafafa", padx=8, pady=6, font=("TkDefaultFont", BASE))
+        box.tag_configure("ok", foreground="#26a269")
+        box.tag_configure("bad", foreground="#c01c28")
+        box.tag_configure("name", font=("TkDefaultFont", BASE, "bold"))
+        for r in results:
+            box.insert("end", f"{r['type']:<5}  ", "")
+            box.insert("end", r["copy"].name, "name")
+            box.insert("end", "\n      " + core.describe_test_result(r) + "\n", "ok" if r["ok"] else "bad")
+        box.config(state="disabled")
+        box.pack(fill="both", expand=True)
+
+        ttk.Label(f, wraplength=640, justify="left", text=(
+            "Open the test folder and look at the copies in your photo app (e.g. check the date they're sorted "
+            "under). If they look right, close this and click “Write changes” to do all your photos."
+            if good else
+            "Don't write your real photos yet. The ✗ lines say which file types had problems; you can "
+            "untick those photos with “Don't change”, or ask for help with the message shown.")
+                  ).pack(anchor="w", pady=(10, 0))
+        b = ttk.Frame(f)
+        b.pack(fill="x", pady=(14, 0))
+        ttk.Button(b, text="Close", command=self.destroy).pack(side="right")
+        ttk.Button(b, text="Open test folder", command=lambda: open_in_file_manager(test_dir)).pack(side="right", padx=8)
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.update_idletasks()
+        x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_reqwidth()) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_reqheight()) // 3
+        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+
 class App:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -277,10 +332,12 @@ class App:
         act.pack(fill="x")
         self.preview_btn = ttk.Button(act, text="1.  Preview", command=self.preview)
         self.preview_btn.pack(side="left")
-        self.write_btn = ttk.Button(act, text="2.  Write changes", style="Primary.TButton", command=self.write)
+        self.test_btn = ttk.Button(act, text="2.  Test on copies…", command=self.test_copies)
+        self.test_btn.pack(side="left", padx=(8, 0))
+        self.write_btn = ttk.Button(act, text="3.  Write changes", style="Primary.TButton", command=self.write)
         self.write_btn.pack(side="left", padx=8)
-        self.summary = ttk.Label(act, text="", style="Summary.TLabel")
-        self.summary.pack(side="left", padx=10)
+        self.summary = ttk.Label(outer, text="", style="Summary.TLabel")
+        self.summary.pack(anchor="w", pady=(6, 0))
 
         # Views
         fil = ttk.Frame(outer)
@@ -418,7 +475,8 @@ class App:
         n = c["will write"] + c["will redo"]
         ready = not self.busy and self.planned_with == self.settings_key() and n > 0
         self.write_btn.config(state="normal" if ready else "disabled",
-                              text=f"2.  Write changes to {plural(n, 'photo')}" if ready else "2.  Write changes")
+                              text=f"3.  Write changes to {plural(n, 'photo')}" if ready else "3.  Write changes")
+        self.test_btn.config(state="normal" if ready else "disabled")
         self.preview_btn.config(state="disabled" if self.busy or not self.exiftool else "normal")
         self.report_btn.config(state="normal" if self.rows and not self.busy else "disabled")
         self.backups_btn.config(state="disabled" if self.busy else "normal")
@@ -763,6 +821,37 @@ class App:
                 self.events.put(("error", f"Writing stopped with an error:\n\n{e}"))
         threading.Thread(target=work, daemon=True).start()
 
+    def test_copies(self):
+        c = self.counts()
+        if self.busy or not (c["will write"] or c["will redo"]) or self.planned_with != self.settings_key():
+            return
+        samples = core.pick_samples(self.rows)
+        types: dict[str, int] = {}
+        for r in samples:
+            types[core.file_type(r)] = types.get(core.file_type(r), 0) + 1
+        test_dir = core.default_test_folder()
+        msg = ("Try the changes on copies first?\n\n"
+               f"Photo Dater will copy {plural(len(samples), 'photo')} - one of each type ("
+               + ", ".join(f"{t}" for t in types) + ")"
+               + (", plus one per type whose existing date will be replaced" if c["will redo"] else "")
+               + f" - into a new test folder:\n\n{test_dir}\n\n"
+               "and write the new dates into the copies only. Then it checks the copies.\n\n"
+               "Your original photos are not changed.")
+        if not messagebox.askokcancel(APP_NAME, msg, parent=self.root):
+            return
+        file_time = self.file_time.get()
+        self.set_busy(True)
+
+        def work():
+            try:
+                results = core.test_on_copies(
+                    self.rows, test_dir, self.exiftool, file_time,
+                    progress=lambda st, d, t: self.events.put(("progress", st, d, t)))
+                self.events.put(("tested", results, test_dir))
+            except Exception as e:  # noqa: BLE001
+                self.events.put(("error", f"The test couldn't be completed:\n\n{e}\n\nYour photos were not changed."))
+        threading.Thread(target=work, daemon=True).start()
+
     def save_report(self):
         path = filedialog.asksaveasfilename(parent=self.root, defaultextension=".csv",
                                             initialfile="photo_dater_report.csv",
@@ -855,8 +944,8 @@ class App:
                     if not self.rows:
                         self.status.config(text="No photos found in that folder.")
                     else:
-                        self.status.config(text="PREVIEW - nothing has been changed yet. Click a photo to see "
-                                                "its changes, then click Write changes when you're happy.")
+                        self.status.config(text="PREVIEW - nothing changed yet. Tip: “Test on copies” tries one "
+                                                "photo of each type first, without touching your photos.")
                     if self.rows and not c["will write"] and not c["skipped"] and c["already dated"]:
                         self.filter.set("Already dated")
                         self.change_view()
@@ -878,6 +967,16 @@ class App:
                                                parent=self.root)
                     else:
                         messagebox.showinfo(APP_NAME, f"Done! {plural(ok, 'photo')} updated.", parent=self.root)
+                elif kind == "tested":
+                    _, results, test_dir = ev
+                    self.bar.stop()
+                    self.bar.config(mode="determinate", maximum=100, value=100)
+                    self.set_busy(False)
+                    good = all(r["ok"] for r in results)
+                    self.status.config(text=("Test passed - all copies came out as previewed. " if good else
+                                             "Test found problems - see the results. ")
+                                       + "Your original photos have not been changed.")
+                    TestResultsDialog(self.root, results, test_dir)
                 elif kind == "backups":
                     _, rc, done_msg, err = ev
                     self.bar.stop()
