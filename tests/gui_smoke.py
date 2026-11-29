@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Drives the real app window through a full session and takes screenshots.
+
+    python3 tests/gui_smoke.py OUTPUT_DIR
+
+Linux: run under a display (e.g. xvfb-run); screenshots need ImageMagick's `import`.
+macOS: screenshots use `screencapture`.
+Opens sample photos, previews, re-dates the ones whose date doesn't match their name,
+types a date for one, excludes one, writes, checks the files, then undoes via the backups.
+"""
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+import photo_dater as core  # noqa: E402
+import photo_dater_gui as g  # noqa: E402
+from smoke_test import JPEG, PNG, PHOTOS  # noqa: E402
+
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+OUT.mkdir(parents=True, exist_ok=True)
+results = []
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def check(what, ok):
+    log(("PASS  " if ok else "FAIL  ") + what)
+    results.append(ok)
+
+
+def shot(root, name):
+    root.update()
+    root.after(300)
+    root.update()
+    path = OUT / f"{name}.png"
+    if core.IS_MAC:
+        subprocess.run(["screencapture", "-x", str(path)])
+    else:
+        subprocess.run(["import", "-window", "root", str(path)])
+    log("screenshot:", path if path.exists() else "(not available)")
+
+
+# Answer dialogs automatically
+g.messagebox.askokcancel = lambda t, m, **k: (log("CONFIRM:", m.replace("\n", " | ")), True)[1]
+g.messagebox.askyesno = lambda t, m, **k: (log("CONFIRM:", m.replace("\n", " | ")), True)[1]
+g.messagebox.showinfo = lambda t, m, **k: log("INFO:", m)
+g.messagebox.showwarning = lambda t, m, **k: log("WARNING:", m)
+g.messagebox.showerror = lambda t, m, **k: log("ERROR:", m)
+
+
+class AutoDateDialog(g.SetDateDialog):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.after(400, self._fill)
+
+    def _fill(self):
+        self.year.set("1998")
+        self.month.set("July")
+        self.after(400, lambda: (shot(self.master, "2-set-date-dialog"), self.ok()))
+
+
+g.SetDateDialog = AutoDateDialog
+
+tmp = tempfile.mkdtemp()
+folder = Path(tmp) / "photos"
+et = core.find_exiftool()
+assert et, "ExifTool not found (set PHOTO_DATER_EXIFTOOL)"
+for name, tags in PHOTOS.items():
+    p = folder / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(PNG if name.endswith(".png") else JPEG)
+    if tags:
+        subprocess.run([*et, "-q", "-overwrite_original", *[f"-{k}={v}" for k, v in tags.items()], str(p)], check=True)
+
+
+def tag(name, key):
+    out = subprocess.run([*et, "-json", "-G0", "-EXIF:all", "-IPTC:all", "-PNG:all", str(folder / name)],
+                         capture_output=True, text=True).stdout
+    return json.loads(out)[0].get(key)
+
+
+real_app = g.App
+
+
+def App(root):
+    app = real_app(root)
+    root.geometry("1120x900+20+40")
+    app.use_folders.set(True)
+
+    def find(name):
+        return next(str(i) for i, r in enumerate(app.rows) if r["rel"] == name)
+
+    def wait(cond, then):
+        root.after(150, lambda: then() if cond() else wait(cond, then))
+
+    def step1():
+        check("preview listed all photos", len(app.rows) == len(PHOTOS))
+        app.filter.set("Already dated")
+        app.change_view()
+        root.update()
+        app.hint_action()  # "Select the N that don't match their name"
+        picked = sorted(app.rows[int(i)]["rel"] for i in app.tree.selection())
+        check("mismatch button selects the 2 wrong dates", picked == ["1998 scan.jpg", "2012 party.png"])
+        app.redo_selected()
+        app.tree.selection_set(find("1998 scan.jpg"))
+        shot(root, "1-redo-preview")
+        app.filter.set("No date yet")
+        app.change_view()
+        app.tree.selection_set(find("IMG_1998.JPG"))
+        root.update()
+        app.set_date_selected()
+        app.tree.selection_set(find("2011 edited.jpg"))
+        root.update()
+        app.exclude_selected()
+        app.filter.set("Will change")
+        app.change_view()
+        root.update()
+        check("write button counts 5 photos", "5 photos" in app.write_btn.cget("text"))
+        shot(root, "3-will-change")
+        app.write()
+        wait(lambda: not app.busy, step2)
+
+    def step2():
+        check("re-dated from name", tag("1998 scan.jpg", "EXIF:DateTimeOriginal") == "1998:01:01 12:00:00")
+        check("IPTC date replaced too", tag("1998 scan.jpg", "IPTC:DateCreated") == "1998:01:01")
+        check("typed date written", tag("IMG_1998.JPG", "EXIF:DateTimeOriginal") == "1998:07:01 12:00:00")
+        check("excluded photo untouched", tag("2011 edited.jpg", "EXIF:DateTimeOriginal") is None)
+        check("matching date untouched", tag("2005-06 ok.jpg", "EXIF:DateTimeOriginal") == "2005:06:14 15:00:00")
+        shot(root, "4-done")
+        app.restore_backups()
+        wait(lambda: not app.busy, lambda: root.after(1500, lambda: wait(lambda: not app.busy, step3)))
+
+    def step3():
+        check("undo restored the original date", tag("1998 scan.jpg", "EXIF:DateTimeOriginal") == "2015:03:03 09:00:00")
+        check("undo removed the backups", not list(folder.rglob("*_original")))
+        app.overrides.clear()
+        app.close()
+
+    wait(lambda: bool(app.rows) and not app.busy, step1)
+    root.after(120000, lambda: (log("TIMED OUT"), results.append(False), root.destroy()))
+    return app
+
+
+g.App = App
+g.run(str(folder))
+log(f"\n{'ALL PASSED' if results and all(results) else 'SOME FAILED'}")
+sys.exit(0 if results and all(results) else 1)

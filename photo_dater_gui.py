@@ -16,7 +16,13 @@ from tkinter import filedialog, messagebox, ttk
 import photo_dater as core
 
 APP_NAME = "Photo Dater"
-SETTINGS = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "photo-dater" / "settings.json"
+IS_MAC = core.IS_MAC
+if IS_MAC:
+    SETTINGS = Path.home() / "Library" / "Application Support" / "Photo Dater" / "settings.json"
+else:
+    SETTINGS = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "photo-dater" / "settings.json"
+BASE = 13 if IS_MAC else 10   # macOS fonts are measured differently; keep text a comfortable size
+CMD = "⌘" if IS_MAC else "Ctrl"
 MONTHS = ["January", "February", "March", "April", "May", "June", "July",
           "August", "September", "October", "November", "December"]
 
@@ -72,6 +78,8 @@ def save_settings(data: dict) -> None:
 def ask_folder(parent: tk.Tk, initial: str) -> str:
     """Use the desktop's own folder picker (shows network/NAS locations) when available."""
     start = initial if initial and Path(initial).is_dir() else str(Path.home())
+    if IS_MAC:  # the native macOS chooser; NAS shares appear under Locations / /Volumes
+        return filedialog.askdirectory(parent=parent, initialdir=start, title="Choose your photos folder") or ""
     if shutil.which("zenity"):
         r = subprocess.run(["zenity", "--file-selection", "--directory",
                             "--title=Choose your photos folder", f"--filename={start}/"],
@@ -105,7 +113,7 @@ class SetDateDialog(tk.Toplevel):
         f = ttk.Frame(self, padding=16)
         f.pack(fill="both", expand=True)
         ttk.Label(f, text=f"Set the date for {plural(count, 'photo')}",
-                  font=("TkDefaultFont", 12, "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
+                  font=("TkDefaultFont", BASE + 2, "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
         ttk.Label(f, text="Only the year is needed. Add the month and day if you know them.",
                   foreground="#555").grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 12))
 
@@ -196,11 +204,11 @@ class App:
         root.geometry(s.get("geometry", "1120x900"))
         root.minsize(860, 600)
         style = ttk.Style(root)
-        if "clam" in style.theme_names():
+        if not IS_MAC and "clam" in style.theme_names():  # macOS keeps its native look
             style.theme_use("clam")
-        style.configure("Title.TLabel", font=("TkDefaultFont", 15, "bold"))
-        style.configure("Summary.TLabel", font=("TkDefaultFont", 11))
-        style.configure("Primary.TButton", font=("TkDefaultFont", 10, "bold"))
+        style.configure("Title.TLabel", font=("TkDefaultFont", BASE + 5, "bold"))
+        style.configure("Summary.TLabel", font=("TkDefaultFont", BASE + 1))
+        style.configure("Primary.TButton", font=("TkDefaultFont", BASE, "bold"))
         style.configure("Hint.TLabel", foreground="#3d3846", background="#f0efe9")
         style.configure("Hint.TFrame", background="#f0efe9")
         style.configure("Treeview", rowheight=24)
@@ -300,7 +308,8 @@ class App:
         self.reset_btn = ttk.Button(tb, text="↺  Undo my choice", command=self.reset_selected)
         for b in (self.redo_btn, self.setdate_btn, self.exclude_btn, self.reset_btn):
             b.pack(side="left", padx=(0, 6))
-        ttk.Label(tb, text="Tip: Ctrl/Shift-click picks several · right-click for options",
+        ttk.Label(tb, text=f"Tip: {CMD}/Shift-click picks several · "
+                           f"{'Control-click' if IS_MAC else 'right-click'} for options",
                   foreground="#77767b").pack(side="right")
 
         # List + details
@@ -327,8 +336,11 @@ class App:
             self.tree.tag_configure(action, foreground=colour)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.on_select())
         self.tree.bind("<Double-1>", self.open_photo)
-        self.tree.bind("<Button-3>", self.context_menu)
-        self.tree.bind("<Control-a>", lambda e: (self.tree.selection_set(self.tree.get_children()), "break")[1])
+        right_clicks = ["<Button-2>", "<Button-3>", "<Control-Button-1>"] if IS_MAC else ["<Button-3>"]
+        for ev in right_clicks:
+            self.tree.bind(ev, self.context_menu)
+        self.tree.bind("<Command-a>" if IS_MAC else "<Control-a>",
+                       lambda e: (self.tree.selection_set(self.tree.get_children()), "break")[1])
         self.tree.bind("<Delete>", lambda e: self.exclude_selected())
         self.menu = tk.Menu(root, tearoff=False)
         self.menu.add_command(label="Redo from name", command=self.redo_selected)
@@ -346,12 +358,12 @@ class App:
         self.details.configure(yscrollcommand=dys.set)
         dys.pack(side="right", fill="y")
         self.details.pack(fill="both", expand=True)
-        self.details.tag_configure("head", font=("TkDefaultFont", 10, "bold"))
+        self.details.tag_configure("head", font=("TkDefaultFont", BASE, "bold"))
         self.details.tag_configure("new", foreground="#1a5fb4")
         self.details.tag_configure("replace", foreground="#813d9c")
         self.details.tag_configure("kept", foreground="#77767b")
         self.details.tag_configure("warn", foreground="#c64600")
-        self.details.tag_configure("text", font=("TkDefaultFont", 10))
+        self.details.tag_configure("text", font=("TkDefaultFont", BASE))
 
         # Status
         st = ttk.Frame(outer)
@@ -362,14 +374,15 @@ class App:
         self.bar.pack(side="right")
 
         root.protocol("WM_DELETE_WINDOW", self.close)
+        if IS_MAC:  # ⌘Q / Quit menu should go through the same "unsaved changes?" check
+            root.createcommand("tk::mac::Quit", self.close)
         self.change_view()
         self.refresh_buttons()
         if not self.exiftool:
             self.status.config(text="ExifTool is not installed - see message.")
             root.after(200, lambda: messagebox.showerror(
                 APP_NAME, "ExifTool is needed to write photo metadata but isn't installed.\n\n"
-                          "Install it, then reopen Photo Dater:\n\n"
-                          "  sudo apt install libimage-exiftool-perl", parent=root))
+                          f"{core.install_exiftool_hint()}, then reopen Photo Dater.", parent=root))
         else:
             self.status.config(text="Choose your photos folder, then click Preview.")
         root.after(100, self.poll)
@@ -660,8 +673,9 @@ class App:
 
     def open_photo(self, event):
         item = self.tree.identify_row(event.y) if event else (self.tree.selection() or [None])[0]
-        if item and shutil.which("xdg-open"):
-            subprocess.Popen(["xdg-open", self.rows[int(item)]["file"]],
+        opener = "open" if IS_MAC else "xdg-open"   # Preview on macOS, the default viewer on Linux
+        if item and shutil.which(opener):
+            subprocess.Popen([opener, self.rows[int(item)]["file"]],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def choose(self):
@@ -791,7 +805,7 @@ class App:
         self.bar.start(15)
 
         def work():
-            r = subprocess.run([self.exiftool, "-q", "-q", *args, "-r", str(folder)],
+            r = subprocess.run([*self.exiftool, "-q", "-q", *args, "-r", str(folder)],
                                capture_output=True, text=True)
             self.events.put(("backups", r.returncode, done_msg, (r.stderr or "").strip()))
         threading.Thread(target=work, daemon=True).start()

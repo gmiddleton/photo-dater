@@ -1,0 +1,97 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main, mac-support]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to publish releases for version tags
+
+jobs:
+  linux:
+    name: Linux (.deb)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ExifTool and Tkinter
+        run: sudo apt-get update -q && sudo apt-get install -y -q libimage-exiftool-perl python3-tk xvfb imagemagick
+      - name: End-to-end test (command line)
+        run: python3 tests/smoke_test.py
+      - name: End-to-end test (app window)
+        run: xvfb-run -s "-screen 0 1200x1000x24" python3 tests/gui_smoke.py screenshots-linux
+      - name: Build .deb
+        run: ./build-deb.sh "" dist
+      - name: Install the .deb and run it
+        run: |
+          sudo apt-get install -y -q ./dist/photo-dater_*_all.deb
+          photo-dater --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photo-dater-linux
+          path: |
+            dist/*.deb
+            screenshots-linux/
+      - uses: actions/upload-artifact@v4
+        with: {name: deb, path: dist/*.deb}
+
+  macos:
+    name: macOS (.app / .dmg)
+    runs-on: macos-latest
+    env:
+      PYTHON: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3
+      PHOTO_DATER_ARCH: universal2      # one app for Intel and Apple Silicon Macs
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Python from python.org (universal2, includes Tkinter)
+        run: |
+          curl -fsSL -o python.pkg https://www.python.org/ftp/python/3.12.8/python-3.12.8-macos11.pkg
+          sudo installer -pkg python.pkg -target /
+          "$PYTHON" -c "import tkinter, platform; print('Tk', tkinter.TkVersion, platform.machine())"
+      - name: Build Photo Dater.app and .dmg
+        run: mac/build-mac.sh
+      - name: Check the app's architectures and bundled ExifTool
+        run: |
+          lipo -archs "mac/dist/Photo Dater.app/Contents/MacOS/Photo Dater"
+          "mac/dist/Photo Dater.app/Contents/MacOS/Photo Dater" --version | tee version.txt
+          grep -q "Photo Dater.app" version.txt   # must use the ExifTool inside the app
+      - name: End-to-end test of the built app (command line)
+        env:
+          TEST_EXIFTOOL: mac/build/exiftool/exiftool
+        run: |
+          "$PYTHON" tests/smoke_test.py "mac/dist/Photo Dater.app/Contents/MacOS/Photo Dater"
+      - name: Launch the built app and take a screenshot
+        run: |
+          mkdir -p screenshots-mac
+          "mac/dist/Photo Dater.app/Contents/MacOS/Photo Dater" &
+          APP_PID=$!
+          sleep 12
+          screencapture -x screenshots-mac/0-app-launched.png || true
+          kill -0 $APP_PID   # still running = it opened without crashing
+          kill $APP_PID
+      - name: End-to-end test (app window, from source)
+        env:
+          PHOTO_DATER_EXIFTOOL: mac/build/exiftool/exiftool
+        run: |
+          "$PYTHON" tests/gui_smoke.py screenshots-mac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: screenshots-mac, path: screenshots-mac/}
+      - uses: actions/upload-artifact@v4
+        with: {name: dmg, path: mac/dist/*.dmg}
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: out}
+      - name: Create GitHub release with the installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/deb/*.deb out/dmg/*.dmg \
+            --repo "$GITHUB_REPOSITORY" --title "Photo Dater $GITHUB_REF_NAME" --generate-notes

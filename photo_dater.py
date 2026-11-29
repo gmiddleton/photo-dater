@@ -14,9 +14,10 @@ This script finds the date in each filename and writes it into the photo's
 metadata with ExifTool, so Google Photos, Apple Photos, Synology Photos,
 Lightroom, Windows etc. sort them correctly.
 
-SAFE BY DEFAULT: without --apply it only reports what it *would* do.
+Nothing is written until you confirm (or pass --apply).
 
-Requires: Python 3.8+ and ExifTool (https://exiftool.org) on your PATH.
+Requires: Python 3.8+ and ExifTool (https://exiftool.org). The macOS app has
+ExifTool built in.
 """
 
 from __future__ import annotations
@@ -32,6 +33,9 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+__version__ = "1.4.0"
+IS_MAC = sys.platform == "darwin"
 
 PHOTO_EXTS = {
     ".jpg", ".jpeg", ".jpe", ".heic", ".heif", ".png", ".tif", ".tiff",
@@ -176,7 +180,7 @@ def read_metadata(files: list[Path], exiftool: str) -> dict[str, dict | None]:
     result: dict[str, dict | None] = {}
     wanted = list(EXISTING_DATE_TAGS) + list(EXTRA_READ)
     for chunk in _chunks(files, 500):
-        cmd = [exiftool, "-json", "-G0", "-q", "-q", "-charset", "filename=utf8", "-File:FileType"]
+        cmd = [*exiftool, "-json", "-G0", "-q", "-q", "-charset", "filename=utf8", "-File:FileType"]
         cmd += [f"-{t}" for t in wanted] + ["--"] + [str(f) for f in chunk]
         out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
         try:
@@ -341,7 +345,7 @@ def write_dates(jobs: list[tuple[str, list[Change]]], exiftool: str, backup: boo
     ok, errors, done, total = 0, [], 0, len(jobs)
     for args, paths in groups.items():
         for chunk in _chunks(paths, 200):
-            cmd = [exiftool, "-q", "-m", "-charset", "filename=utf8", "-P", *args]
+            cmd = [*exiftool, "-q", "-m", "-charset", "filename=utf8", "-P", *args]
             if not backup:
                 cmd.append("-overwrite_original")
             cmd.append("--")
@@ -375,8 +379,42 @@ class Options:
     redo: str = "none"   # "none", "mismatched" or "all": which already-dated photos to re-date
 
 
-def find_exiftool(name: str = "exiftool") -> str | None:
-    return shutil.which(name) or (name if Path(name).is_file() else None)
+def find_exiftool(name: str = "exiftool") -> list[str] | None:
+    """The command that runs ExifTool, as a list (e.g. ["exiftool"] or ["/usr/bin/perl", ".../exiftool"]).
+
+    Looks, in order, for: an explicit path or $PHOTO_DATER_EXIFTOOL, the copy bundled inside the
+    macOS app, ExifTool on the PATH, then the usual Homebrew/MacPorts locations (an app started
+    from Finder doesn't get the shell's PATH).
+    """
+    def runnable(path: Path) -> list[str] | None:
+        if not path.is_file():
+            return None
+        if os.access(path, os.X_OK):
+            return [str(path)]
+        perl = shutil.which("perl") or "/usr/bin/perl"   # ExifTool is a Perl script
+        return [perl, str(path)] if Path(perl).exists() else None
+
+    for candidate in (os.environ.get("PHOTO_DATER_EXIFTOOL"), name if name != "exiftool" else None):
+        if candidate:
+            found = runnable(Path(candidate)) or ([shutil.which(candidate)] if shutil.which(candidate) else None)
+            if found:
+                return found
+    bundle = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+    bundled = runnable(bundle / "exiftool" / "exiftool")
+    if bundled:
+        return bundled
+    if shutil.which("exiftool"):
+        return [shutil.which("exiftool")]
+    for p in ("/opt/homebrew/bin/exiftool", "/usr/local/bin/exiftool", "/opt/local/bin/exiftool"):
+        if Path(p).is_file():
+            return [p]
+    return None
+
+
+def install_exiftool_hint() -> str:
+    if IS_MAC:
+        return "Install it with 'brew install exiftool', or from https://exiftool.org"
+    return "Install it with 'sudo apt install libimage-exiftool-perl'"
 
 
 def date_from_name(path: Path, root: Path, opts: Options) -> tuple[Found | None, str, str]:
@@ -609,7 +647,7 @@ def main(argv=None) -> int:
 
     exiftool = find_exiftool(args.exiftool)
     if not exiftool:
-        print("ExifTool not found. Install it with 'sudo apt install libimage-exiftool-perl' "
+        print(f"ExifTool not found. {install_exiftool_hint()} "
               "(or pass --exiftool /path/to/exiftool).", file=sys.stderr)
         return 2
     if not args.folder.exists():
@@ -682,17 +720,23 @@ def main(argv=None) -> int:
 
 def entry_point() -> int:
     """'photo-dater' command: no arguments (or --gui) opens the app, otherwise the command line."""
-    args = sys.argv[1:]
+    args = [a for a in sys.argv[1:] if not a.startswith("-psn_")]  # macOS Finder adds -psn_... on old systems
+    if args and args[0] == "--version":
+        et = find_exiftool()
+        ver = subprocess.run([*et, "-ver"], capture_output=True, text=True).stdout.strip() if et else ""
+        print(f"photo-dater {__version__}  (ExifTool {ver or 'not found'}" + (f": {' '.join(et)})" if et else ")"))
+        return 0
     if not args or args[0] == "--gui":
         try:
             import photo_dater_gui
         except ImportError as e:  # tkinter missing
             print(f"Can't open the app window ({e}).\n"
-                  "Install Tkinter ('sudo apt install python3-tk') or use the command line:\n"
+                  + ("Install Tkinter ('brew install python-tk') or use the command line:\n" if IS_MAC else
+                     "Install Tkinter ('sudo apt install python3-tk') or use the command line:\n") +
                   "  photo-dater --help", file=sys.stderr)
             return 2
         return photo_dater_gui.run(args[1] if len(args) > 1 else None)
-    return main()
+    return main(args)
 
 
 if __name__ == "__main__":

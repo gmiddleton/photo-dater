@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""End-to-end test: makes sample photos, runs photo-dater on them, then checks the metadata.
+
+    python3 tests/smoke_test.py                                   # tests photo_dater.py from source
+    python3 tests/smoke_test.py "mac/dist/Photo Dater.app/Contents/MacOS/Photo Dater"   # tests the Mac app
+
+Needs ExifTool to set up and check the photos (set TEST_EXIFTOOL=/path/to/exiftool if it isn't
+installed; the app under test still finds its own). Exits non-zero on any failure.
+"""
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import photo_dater as core  # noqa: E402
+
+JPEG = base64.b64decode("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDDooorwT9AP//Z")
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGM8YaPBgA0wYRUdtBIA77ABPOi/LYYAAAAASUVORK5CYII=")
+
+PHOTOS = {  # name: tags it already has
+    "1998 Christmas.jpg": {},
+    "1998 scan.jpg": {"EXIF:DateTimeOriginal": "2015:03:03 09:00:00", "IPTC:DateCreated": "2015:03:03"},
+    "2005-06 ok.jpg": {"EXIF:DateTimeOriginal": "2005:06:14 15:00:00"},
+    "2012 party.png": {"PNG:CreationTime": "2019:01:01 00:00:00"},
+    "2011 edited.jpg": {"EXIF:ModifyDate": "2014:08:08 10:00:00"},
+    "IMG_1998.JPG": {},
+    "sub/1987/party.jpg": {},
+}
+failures = []
+
+
+def check(what, ok):
+    print(("PASS  " if ok else "FAIL  ") + what)
+    if not ok:
+        failures.append(what)
+
+
+def main() -> int:
+    app = sys.argv[1:] or [sys.executable, str(ROOT / "photo_dater.py")]
+    et = (["perl", os.environ["TEST_EXIFTOOL"]] if os.environ.get("TEST_EXIFTOOL")
+          else core.find_exiftool())
+    env = {k: v for k, v in os.environ.items() if k != "PHOTO_DATER_EXIFTOOL"}  # app must find its own
+    if not et:
+        print("ExifTool is needed to run this test")
+        return 2
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "photos"
+        for name, tags in PHOTOS.items():
+            p = folder / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(PNG if name.endswith(".png") else JPEG)
+            if tags:
+                subprocess.run([*et, "-q", "-overwrite_original", *[f"-{k}={v}" for k, v in tags.items()], str(p)],
+                               check=True)
+        report = Path(tmp) / "report.csv"
+
+        def run(*args):
+            r = subprocess.run([*app, str(folder), "--report", str(report), *args],
+                               capture_output=True, text=True, encoding="utf-8", env=env)
+            return r.returncode, r.stdout + r.stderr
+
+        def tags(name):
+            out = subprocess.run([*et, "-json", "-G0", "-EXIF:all", "-IPTC:all", "-PNG:all", "-XMP:all",
+                                  str(folder / name)], capture_output=True, text=True).stdout
+            return json.loads(out)[0]
+
+        rc, out = run("--preview", "--use-folder-names")
+        print(out)
+        check("preview exits cleanly", rc == 0)
+        check("preview finds 3 photos to date", "3 photos will get a date" in out)
+        check("preview suggests --redo-mismatched", "--redo-mismatched" in out)
+        check("preview changes nothing", not tags("1998 Christmas.jpg").get("EXIF:DateTimeOriginal"))
+
+        rc, out = run("--apply", "--redo-mismatched", "--use-folder-names")
+        print(out)
+        check("apply exits cleanly", rc == 0)
+        t = tags("1998 Christmas.jpg")
+        check("undated photo got its year", t.get("EXIF:DateTimeOriginal") == "1998:01:01 12:00:00"
+              and str(t.get("XMP:DateCreated")) == "1998")
+        t = tags("1998 scan.jpg")
+        check("mismatched photo was re-dated (EXIF + IPTC)",
+              t.get("EXIF:DateTimeOriginal") == "1998:01:01 12:00:00" and t.get("IPTC:DateCreated") == "1998:01:01")
+        check("PNG creation time re-dated", tags("2012 party.png").get("PNG:CreationTime") == "2012:01:01 12:00:00")
+        check("matching date left alone", tags("2005-06 ok.jpg").get("EXIF:DateTimeOriginal") == "2005:06:14 15:00:00")
+        t = tags("2011 edited.jpg")
+        check("edit date kept, date taken added", t.get("EXIF:ModifyDate") == "2014:08:08 10:00:00"
+              and t.get("EXIF:DateTimeOriginal") == "2011:01:01 12:00:00")
+        check("camera number not used as a year", not tags("IMG_1998.JPG").get("EXIF:DateTimeOriginal"))
+        check("folder name used for year", tags("sub/1987/party.jpg").get("EXIF:DateTimeOriginal", "").startswith("1987"))
+        check("backups were made", len(list(folder.rglob("*_original"))) == 5)
+
+        rc, out = run("--preview", "--use-folder-names")
+        check("second run has nothing to change", rc == 0 and "Nothing to change" in out)
+
+    print(f"\n{'ALL PASSED' if not failures else str(len(failures)) + ' FAILED'}")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

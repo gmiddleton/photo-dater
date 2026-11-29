@@ -3,8 +3,8 @@
 # Needs only dpkg-deb (always present on Debian/Ubuntu) and python3 (to make icon sizes, optional).
 set -euo pipefail
 
-VERSION="${1:-1.3.0}"
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VERSION="${1:-$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$SRC/photo_dater.py")}"
 OUT="${2:-$SRC}"
 BUILD="$(mktemp -d)"
 PKG="$BUILD/photo-dater"

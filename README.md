@@ -1,6 +1,6 @@
 # Photo Dater
 
-A Linux app that adds the "date taken" to photos, using the year or date in their filenames.
+A Linux and Mac app that adds the "date taken" to photos, using the year or date in their filenames.
 Photos that already have a date are left alone, unless you choose to redo them.
 
 ![](photo-dater.png)
@@ -20,6 +20,37 @@ To remove it, run `sudo apt remove photo-dater`. Your photos aren't touched.
 ### Rebuilding the package
 
 If you change the code, run `./build-deb.sh 1.0.1` to build a new `.deb`, giving it a new version number.
+
+## Install on a Mac
+
+1. Download `PhotoDater-<version>-mac.dmg` from the repository's **Releases** page (or from the latest
+   **Actions** run). It works on both Apple Silicon and Intel Macs running macOS 11 or later.
+2. Open the `.dmg` and drag **Photo Dater** onto **Applications**.
+3. **The first time only:** macOS blocks apps that aren't from the App Store or a paid Apple developer
+   account, so it will say Photo Dater "can't be opened" or "Apple could not verify" it.
+   - Click **Done** (not "Move to Bin").
+   - Open **System Settings → Privacy & Security**, scroll down to *"Photo Dater was blocked…"* and click
+     **Open Anyway**, then confirm with your password.
+   - On macOS 14 and earlier you can instead **Control-click** the app in Applications, choose **Open**,
+     then **Open** again.
+
+   After that it opens normally.
+
+Everything is included. ExifTool is built into the app, so you don't need Homebrew or Python.
+
+**Your NAS on a Mac:** in Finder choose **Go → Connect to Server…** (⌘K) and enter `smb://nas-name/photos`.
+The share then appears under `/Volumes`, and in Photo Dater's **Choose…** dialog under *Locations*.
+
+**Using it from Terminal (optional):** the app has the command line built in:
+
+```bash
+"/Applications/Photo Dater.app/Contents/MacOS/Photo Dater" ~/Pictures/old-scans --details
+```
+
+### Building the Mac app yourself
+
+On a Mac with Python from python.org, run `mac/build-mac.sh`. It writes `mac/dist/Photo Dater.app` and a
+`.dmg`. You normally don't need to: GitHub builds it automatically (see below).
 
 ## Using the app
 
@@ -178,11 +209,38 @@ Add `--details` to see every tag's current and new value for each file:
 The CSV report lists every photo and its exact changes. If the command isn't run in an interactive
 terminal (for example, from cron), it previews only unless you add `--apply`.
 
+## Automatic builds and releases
+
+Every push to GitHub runs `.github/workflows/build.yml`:
+
+- **Linux:** runs the tests, builds the `.deb`, installs it and runs it.
+- **macOS:** builds `Photo Dater.app` as one app for Intel and Apple Silicon, then:
+  - checks it uses the ExifTool built into the app
+  - runs the end-to-end tests against the built app
+  - launches it, and drives the window through a full session with screenshots
+
+The `.deb`, `.dmg` and screenshots are saved with each run (open the repository's **Actions** tab).
+
+To publish a release with both installers attached, tag a version:
+
+```bash
+git tag v1.4.0
+```
+
+```bash
+git push origin v1.4.0
+```
+
+The version number comes from `__version__` in `photo_dater.py`.
+
 ## Files
 
 - `photo_dater.py`: the date logic and command line.
 - `photo_dater_gui.py`: the app window.
 - `build-deb.sh`: builds the `.deb` package.
+- `mac/`: the Mac app build (`build-mac.sh`, PyInstaller spec and app entry point).
+- `tests/smoke_test.py`: end-to-end test of the command line, or of a built Mac app.
+- `tests/gui_smoke.py`: drives the app window through a full session and takes screenshots.
 - `icons/`: the app icon as SVG and as PNGs from 16 to 512 px. The `.deb` installs them into the system
   icon theme, so Photo Dater has its icon in the applications menu, the dock and taskbar, and Alt-Tab.
   If you edit the SVG, run `icons/make-icons.sh` to re-render the PNGs.
