@@ -91,7 +91,7 @@ real_app = g.App
 
 def App(root):
     app = real_app(root)
-    root.geometry("1120x900+20+40")
+    root.geometry(g.fit_to_screen(root, "1120x900+20+40"))
     app.use_folders.set(True)
 
     def find(name):

@@ -6,6 +6,7 @@ set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VERSION="${1:-$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$SRC/photo_dater.py")}"
 OUT="${2:-$SRC}"
+mkdir -p "$OUT" && OUT="$(cd "$OUT" && pwd)"
 BUILD="$(mktemp -d)"
 PKG="$BUILD/photo-dater"
 trap 'rm -rf "$BUILD"' EXIT

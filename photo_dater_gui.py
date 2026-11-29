@@ -100,6 +100,19 @@ def find_backups(folder: Path) -> list[Path]:
     return found
 
 
+def fit_to_screen(root: tk.Tk, geometry: str) -> str:
+    """Shrink a 'WxH[+X+Y]' geometry so the whole window fits on this screen (laptops, small displays)."""
+    import re
+    m = re.match(r"(\d+)x(\d+)(?:([+-]\d+)([+-]\d+))?", geometry or "")
+    if not m:
+        return "1120x900"
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    w, h = min(int(m.group(1)), sw - 40), min(int(m.group(2)), sh - (110 if IS_MAC else 80))
+    x = min(max(int(m.group(3) or 20), 0), max(sw - w, 0))
+    y = min(max(int(m.group(4) or 30), 0), max(sh - h - 40, 0))
+    return f"{w}x{h}+{x}+{y}"
+
+
 class SetDateDialog(tk.Toplevel):
     """Ask for a year, and optionally a month and day."""
 
@@ -201,8 +214,8 @@ class App:
         s = load_settings()
 
         root.title(APP_NAME)
-        root.geometry(s.get("geometry", "1120x900"))
-        root.minsize(860, 600)
+        root.geometry(fit_to_screen(root, s.get("geometry", "1120x900")))
+        root.minsize(min(860, root.winfo_screenwidth() - 40), min(600, root.winfo_screenheight() - 80))
         style = ttk.Style(root)
         if not IS_MAC and "clam" in style.theme_names():  # macOS keeps its native look
             style.theme_use("clam")
@@ -268,12 +281,6 @@ class App:
         self.write_btn.pack(side="left", padx=8)
         self.summary = ttk.Label(act, text="", style="Summary.TLabel")
         self.summary.pack(side="left", padx=10)
-        self.backups_btn = ttk.Menubutton(act, text="Backups ▾")
-        bm = tk.Menu(self.backups_btn, tearoff=False)
-        bm.add_command(label="Undo all changes in this folder (put originals back)…", command=self.restore_backups)
-        bm.add_command(label="Delete backups (keep the changes)…", command=self.delete_backups)
-        self.backups_btn["menu"] = bm
-        self.backups_btn.pack(side="right")
 
         # Views
         fil = ttk.Frame(outer)
@@ -287,6 +294,12 @@ class App:
             self.filter_buttons[name] = b
         self.report_btn = ttk.Button(fil, text="Save report…", command=self.save_report)
         self.report_btn.pack(side="right")
+        self.backups_btn = ttk.Menubutton(fil, text="Backups ▾")
+        bm = tk.Menu(self.backups_btn, tearoff=False)
+        bm.add_command(label="Undo all changes in this folder (put originals back)…", command=self.restore_backups)
+        bm.add_command(label="Delete backups (keep the changes)…", command=self.delete_backups)
+        self.backups_btn["menu"] = bm
+        self.backups_btn.pack(side="right", padx=(0, 6))
 
         # Hint bar for the current view
         hint = ttk.Frame(outer, style="Hint.TFrame", padding=(10, 6))
@@ -308,9 +321,6 @@ class App:
         self.reset_btn = ttk.Button(tb, text="↺  Undo my choice", command=self.reset_selected)
         for b in (self.redo_btn, self.setdate_btn, self.exclude_btn, self.reset_btn):
             b.pack(side="left", padx=(0, 6))
-        ttk.Label(tb, text=f"Tip: {CMD}/Shift-click picks several · "
-                           f"{'Control-click' if IS_MAC else 'right-click'} for options",
-                  foreground="#77767b").pack(side="right")
 
         # List + details
         split = ttk.PanedWindow(outer, orient="vertical")
@@ -526,7 +536,9 @@ class App:
     def show_details(self):
         sel = self.selected()
         if not sel:
-            msg = ("Select a photo in the list to see exactly what will change in it." if self.rows else
+            msg = ("Select a photo in the list to see exactly what will change in it.\n\n"
+                   f"Tip: {CMD}-click or Shift-click to pick several photos, "
+                   f"{'Control-click' if IS_MAC else 'right-click'} for options." if self.rows else
                    "Choose a folder and click Preview. Nothing is changed until you click Write changes.")
             self.set_details([(msg, "text")])
             return

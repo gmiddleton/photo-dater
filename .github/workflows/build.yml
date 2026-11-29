@@ -14,7 +14,7 @@ jobs:
     name: Linux (.deb)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install ExifTool and Tkinter
         run: sudo apt-get update -q && sudo apt-get install -y -q libimage-exiftool-perl python3-tk xvfb imagemagick
       - name: End-to-end test (command line)
@@ -43,7 +43,7 @@ jobs:
       PYTHON: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3
       PHOTO_DATER_ARCH: universal2      # one app for Intel and Apple Silicon Macs
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install Python from python.org (universal2, includes Tkinter)
         run: |
           curl -fsSL -o python.pkg https://www.python.org/ftp/python/3.12.8/python-3.12.8-macos11.pkg
