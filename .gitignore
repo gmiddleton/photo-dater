@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+*.deb
+photo_dater_report.csv
+*_original

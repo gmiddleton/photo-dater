@@ -1,0 +1,922 @@
+"""Photo Dater desktop app (Tkinter). Start it with `photo-dater` (or `photo-dater --gui FOLDER`)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import queue
+import shutil
+import subprocess
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+import photo_dater as core
+
+APP_NAME = "Photo Dater"
+SETTINGS = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "photo-dater" / "settings.json"
+MONTHS = ["January", "February", "March", "April", "May", "June", "July",
+          "August", "September", "October", "November", "December"]
+
+STATUS = {  # row action -> (what the user sees, colour)
+    "will write": ("Will be dated", "#1a5fb4"),
+    "will redo": ("Will be re-dated", "#813d9c"),
+    "already dated": ("Has a date", "#5e5c64"),
+    "skipped": ("Can't be dated", "#c64600"),
+    "excluded": ("Won't change", "#9a9996"),
+    "written": ("Dated ✓", "#26a269"),
+    "redone": ("Re-dated ✓", "#26a269"),
+    "FAILED": ("Failed", "#c01c28"),
+}
+CHANGING = {"will write", "will redo", "written", "redone", "FAILED"}
+
+# The views along the top of the list
+FILTERS = {
+    "No date yet": lambda r: not r["existing"],
+    "Already dated": lambda r: bool(r["existing"]),
+    "Date doesn't match name": lambda r: bool(r["existing"]) and r["mismatch"],
+    "Will change": lambda r: r["action"] in CHANGING,
+}
+HINTS = {
+    "No date yet": "Photos with no date. Blue ones get the date from their name. "
+                   "For orange ones, select them and click “Set date…”.",
+    "Already dated": "These already have a date and are left alone. To replace a date, "
+                     "select photos and click “Redo from name” or “Set date…”.",
+    "Date doesn't match name": "These have a date that's different from the year in their name "
+                               "(e.g. a 1998 photo with the date it was scanned).",
+    "Will change": "Everything that will be written when you click “Write changes”.",
+}
+
+
+def plural(n: int, word: str, words: str | None = None) -> str:
+    return f"{n} {word if n == 1 else (words or word + 's')}"
+
+
+def load_settings() -> dict:
+    try:
+        return json.loads(SETTINGS.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(data: dict) -> None:
+    try:
+        SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+        SETTINGS.write_text(json.dumps(data, indent=2))
+    except OSError:
+        pass
+
+
+def ask_folder(parent: tk.Tk, initial: str) -> str:
+    """Use the desktop's own folder picker (shows network/NAS locations) when available."""
+    start = initial if initial and Path(initial).is_dir() else str(Path.home())
+    if shutil.which("zenity"):
+        r = subprocess.run(["zenity", "--file-selection", "--directory",
+                            "--title=Choose your photos folder", f"--filename={start}/"],
+                           capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    if shutil.which("kdialog"):
+        r = subprocess.run(["kdialog", "--getexistingdirectory", start,
+                            "--title", "Choose your photos folder"], capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    return filedialog.askdirectory(parent=parent, initialdir=start, title="Choose your photos folder") or ""
+
+
+def find_backups(folder: Path) -> list[Path]:
+    found = []
+    for dirpath, dirnames, filenames in os.walk(folder):
+        dirnames[:] = [d for d in dirnames if not d.startswith(core.SKIP_DIR_PREFIXES)]
+        found += [Path(dirpath) / f for f in filenames if f.endswith("_original")]
+    return found
+
+
+class SetDateDialog(tk.Toplevel):
+    """Ask for a year, and optionally a month and day."""
+
+    def __init__(self, parent, count: int, year: int, opts: core.Options):
+        super().__init__(parent)
+        self.title("Set date")
+        self.transient(parent)
+        self.resizable(False, False)
+        self.result = None
+        self.opts = opts
+        f = ttk.Frame(self, padding=16)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text=f"Set the date for {plural(count, 'photo')}",
+                  font=("TkDefaultFont", 12, "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(f, text="Only the year is needed. Add the month and day if you know them.",
+                  foreground="#555").grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 12))
+
+        self.year = tk.StringVar(value=str(year))
+        self.month = tk.StringVar(value="(don't know)")
+        self.day = tk.StringVar(value="(don't know)")
+        ttk.Label(f, text="Year:").grid(row=2, column=0, sticky="w", pady=3)
+        ys = ttk.Spinbox(f, from_=core.MIN_YEAR, to=core.MAX_YEAR, textvariable=self.year, width=8)
+        ys.grid(row=2, column=1, sticky="w")
+        ttk.Label(f, text="Month:").grid(row=3, column=0, sticky="w", pady=3)
+        ttk.Combobox(f, values=["(don't know)"] + MONTHS, textvariable=self.month, state="readonly",
+                     width=14).grid(row=3, column=1, sticky="w")
+        ttk.Label(f, text="Day:").grid(row=4, column=0, sticky="w", pady=3)
+        self.day_box = ttk.Combobox(f, values=["(don't know)"] + [str(d) for d in range(1, 32)],
+                                    textvariable=self.day, state="disabled", width=14)
+        self.day_box.grid(row=4, column=1, sticky="w")
+        self.summary = ttk.Label(f, text="", foreground="#1a5fb4")
+        self.summary.grid(row=5, column=0, columnspan=2, sticky="w", pady=(12, 0))
+        b = ttk.Frame(f)
+        b.grid(row=6, column=0, columnspan=2, sticky="e", pady=(14, 0))
+        ttk.Button(b, text="Cancel", command=self.destroy).pack(side="right")
+        self.ok_btn = ttk.Button(b, text="Use this date", command=self.ok)
+        self.ok_btn.pack(side="right", padx=8)
+        for v in (self.year, self.month, self.day):
+            v.trace_add("write", lambda *a: self.update_summary())
+        self.update_summary()
+        self.bind("<Return>", lambda e: self.ok())
+        self.bind("<Escape>", lambda e: self.destroy())
+        ys.focus_set()
+        ys.selection_range(0, "end")
+        self.update_idletasks()  # centre over the main window
+        x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_reqwidth()) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_reqheight()) // 3
+        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+        self.wait_visibility()
+        self.grab_set()
+
+    def value(self) -> core.Found | None:
+        try:
+            y = int(self.year.get())
+        except ValueError:
+            return None
+        m = MONTHS.index(self.month.get()) + 1 if self.month.get() in MONTHS else 0
+        d = int(self.day.get()) if m and self.day.get().isdigit() else 0
+        t = self.opts.default_time
+        try:
+            when = dt.datetime(y, m or self.opts.default_month, d or self.opts.default_day,
+                               t.hour, t.minute, t.second)
+        except ValueError:
+            return None
+        if not (core.MIN_YEAR <= y <= core.MAX_YEAR):
+            return None
+        precision = "day" if d else "month" if m else "year"
+        return core.Found(when, precision, "typed in")
+
+    def update_summary(self):
+        self.day_box.config(state="readonly" if self.month.get() in MONTHS else "disabled")
+        f = self.value()
+        if not f:
+            self.summary.config(text="That isn't a valid date.", foreground="#c01c28")
+            self.ok_btn.config(state="disabled")
+            return
+        known = {"year": "only the year is known", "month": "year and month known",
+                 "day": "exact day known"}[f.precision]
+        self.summary.config(text=f"Will be set to {f.when.day} {MONTHS[f.when.month - 1]} {f.when.year}, "
+                                 f"{f.when:%H:%M}  ({known})", foreground="#1a5fb4")
+        self.ok_btn.config(state="normal")
+
+    def ok(self):
+        if self.value():
+            self.result = self.value()
+            self.destroy()
+
+
+class App:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.exiftool = core.find_exiftool()
+        self.events: queue.Queue = queue.Queue()
+        self.rows: list[dict] = []
+        self.planned_with: tuple | None = None   # settings the current preview was made with
+        self.overrides: dict[str, tuple] = {}     # file -> the user's choice, kept across re-previews
+        self.overrides_folder = ""
+        self.busy = False
+        s = load_settings()
+
+        root.title(APP_NAME)
+        root.geometry(s.get("geometry", "1120x900"))
+        root.minsize(860, 600)
+        style = ttk.Style(root)
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        style.configure("Title.TLabel", font=("TkDefaultFont", 15, "bold"))
+        style.configure("Summary.TLabel", font=("TkDefaultFont", 11))
+        style.configure("Primary.TButton", font=("TkDefaultFont", 10, "bold"))
+        style.configure("Hint.TLabel", foreground="#3d3846", background="#f0efe9")
+        style.configure("Hint.TFrame", background="#f0efe9")
+        style.configure("Treeview", rowheight=24)
+        style.configure("Horizontal.TProgressbar", background="#3584e4", troughcolor="#e6e6e6")
+
+        outer = ttk.Frame(root, padding=14)
+        outer.pack(fill="both", expand=True)
+        ttk.Label(outer, text=APP_NAME, style="Title.TLabel").pack(anchor="w")
+        ttk.Label(outer, foreground="#555",
+                  text="Adds the \"date taken\" to photos using the year or date in their filenames. "
+                       "Nothing is changed until you click Write changes.").pack(anchor="w", pady=(2, 10))
+
+        # Folder
+        frow = ttk.Frame(outer)
+        frow.pack(fill="x")
+        ttk.Label(frow, text="Photos folder:").pack(side="left")
+        self.folder = tk.StringVar(value=s.get("folder", ""))
+        ent = ttk.Entry(frow, textvariable=self.folder)
+        ent.pack(side="left", fill="x", expand=True, padx=8)
+        ent.bind("<Return>", lambda e: self.preview())
+        ttk.Button(frow, text="Choose…", command=self.choose).pack(side="left")
+
+        # Options
+        opt = ttk.LabelFrame(outer, text="Options", padding=10)
+        opt.pack(fill="x", pady=10)
+        self.use_folders = tk.BooleanVar(value=s.get("use_folders", True))
+        self.backup = tk.BooleanVar(value=s.get("backup", True))
+        self.file_time = tk.BooleanVar(value=s.get("file_time", False))
+        self.videos = tk.BooleanVar(value=s.get("videos", False))
+        self.month = tk.StringVar(value=s.get("month", "January"))
+        self.day = tk.StringVar(value=str(s.get("day", 1)))
+        ttk.Checkbutton(opt, variable=self.use_folders,
+                        text="If a filename has no date, use the folder's name (e.g. Photos/1998/beach.jpg)"
+                        ).grid(row=0, column=0, columnspan=4, sticky="w")
+        yr = ttk.Frame(opt)
+        yr.grid(row=1, column=0, columnspan=4, sticky="w", pady=4)
+        ttk.Label(yr, text="When only the year is known, use the date:").pack(side="left")
+        ttk.Spinbox(yr, from_=1, to=31, width=4, textvariable=self.day).pack(side="left", padx=(8, 4))
+        ttk.Combobox(yr, values=MONTHS, textvariable=self.month, state="readonly", width=11).pack(side="left")
+        ttk.Checkbutton(opt, variable=self.backup,
+                        text="Keep a backup copy of each original (photo.jpg_original)").grid(row=2, column=0, sticky="w")
+        ttk.Checkbutton(opt, variable=self.file_time,
+                        text="Also set the file's modified date").grid(row=2, column=1, sticky="w", padx=20)
+        ttk.Checkbutton(opt, variable=self.videos,
+                        text="Include videos (mp4, mov)").grid(row=2, column=2, sticky="w", padx=20)
+        for v in (self.use_folders, self.videos, self.month, self.day, self.folder):
+            v.trace_add("write", lambda *a: self.refresh_buttons())
+        for v in (self.backup, self.file_time):
+            v.trace_add("write", lambda *a: self.show_details())
+
+        # Main actions
+        act = ttk.Frame(outer)
+        act.pack(fill="x")
+        self.preview_btn = ttk.Button(act, text="1.  Preview", command=self.preview)
+        self.preview_btn.pack(side="left")
+        self.write_btn = ttk.Button(act, text="2.  Write changes", style="Primary.TButton", command=self.write)
+        self.write_btn.pack(side="left", padx=8)
+        self.summary = ttk.Label(act, text="", style="Summary.TLabel")
+        self.summary.pack(side="left", padx=10)
+        self.backups_btn = ttk.Menubutton(act, text="Backups ▾")
+        bm = tk.Menu(self.backups_btn, tearoff=False)
+        bm.add_command(label="Undo all changes in this folder (put originals back)…", command=self.restore_backups)
+        bm.add_command(label="Delete backups (keep the changes)…", command=self.delete_backups)
+        self.backups_btn["menu"] = bm
+        self.backups_btn.pack(side="right")
+
+        # Views
+        fil = ttk.Frame(outer)
+        fil.pack(fill="x", pady=(12, 4))
+        ttk.Label(fil, text="Show:").pack(side="left")
+        self.filter = tk.StringVar(value="No date yet")
+        self.filter_buttons = {}
+        for name in FILTERS:
+            b = ttk.Radiobutton(fil, text=name, value=name, variable=self.filter, command=self.change_view)
+            b.pack(side="left", padx=6)
+            self.filter_buttons[name] = b
+        self.report_btn = ttk.Button(fil, text="Save report…", command=self.save_report)
+        self.report_btn.pack(side="right")
+
+        # Hint bar for the current view
+        hint = ttk.Frame(outer, style="Hint.TFrame", padding=(10, 6))
+        hint.pack(fill="x", pady=(2, 6))
+        self.hint = ttk.Label(hint, text="", style="Hint.TLabel", wraplength=760, justify="left")
+        self.hint.pack(side="left", fill="x", expand=True)
+        self.hint_frame = hint
+        hint.bind("<Configure>", lambda e: self.wrap_hint())
+        self.hint_btn = ttk.Button(hint, text="", command=self.hint_action)
+
+        # Toolbar for the selected photos
+        tb = ttk.Frame(outer)
+        tb.pack(fill="x", pady=(0, 4))
+        self.sel_label = ttk.Label(tb, text="", width=16)
+        self.sel_label.pack(side="left")
+        self.redo_btn = ttk.Button(tb, text="↻  Redo from name", command=self.redo_selected)
+        self.setdate_btn = ttk.Button(tb, text="✎  Set date…", command=self.set_date_selected)
+        self.exclude_btn = ttk.Button(tb, text="⊘  Don't change", command=self.exclude_selected)
+        self.reset_btn = ttk.Button(tb, text="↺  Undo my choice", command=self.reset_selected)
+        for b in (self.redo_btn, self.setdate_btn, self.exclude_btn, self.reset_btn):
+            b.pack(side="left", padx=(0, 6))
+        ttk.Label(tb, text="Tip: Ctrl/Shift-click picks several · right-click for options",
+                  foreground="#77767b").pack(side="right")
+
+        # List + details
+        split = ttk.PanedWindow(outer, orient="vertical")
+        split.pack(fill="both", expand=True)
+        tf = ttk.Frame(split)
+        split.add(tf, weight=3)
+        cols = ("file", "status", "current", "new", "note")
+        self.tree = ttk.Treeview(tf, columns=cols, show="headings", selectmode="extended")
+        for c, title, w, stretch in [("file", "Photo", 300, True), ("status", "Status", 130, False),
+                                     ("current", "Current date", 140, False), ("new", "New date", 140, False),
+                                     ("note", "Note", 280, True)]:
+            self.tree.heading(c, text=title, anchor="w")
+            self.tree.column(c, width=w, stretch=stretch, anchor="w")
+        ys = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
+        xs = ttk.Scrollbar(tf, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        ys.grid(row=0, column=1, sticky="ns")
+        xs.grid(row=1, column=0, sticky="ew")
+        tf.rowconfigure(0, weight=1)
+        tf.columnconfigure(0, weight=1)
+        for action, (_label, colour) in STATUS.items():
+            self.tree.tag_configure(action, foreground=colour)
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self.on_select())
+        self.tree.bind("<Double-1>", self.open_photo)
+        self.tree.bind("<Button-3>", self.context_menu)
+        self.tree.bind("<Control-a>", lambda e: (self.tree.selection_set(self.tree.get_children()), "break")[1])
+        self.tree.bind("<Delete>", lambda e: self.exclude_selected())
+        self.menu = tk.Menu(root, tearoff=False)
+        self.menu.add_command(label="Redo from name", command=self.redo_selected)
+        self.menu.add_command(label="Set date…", command=self.set_date_selected)
+        self.menu.add_command(label="Don't change", command=self.exclude_selected)
+        self.menu.add_command(label="Undo my choice", command=self.reset_selected)
+        self.menu.add_separator()
+        self.menu.add_command(label="Open photo", command=lambda: self.open_photo(None))
+
+        df = ttk.LabelFrame(split, text="What will change in the selected photo", padding=(8, 4))
+        split.add(df, weight=2)
+        self.details = tk.Text(df, height=10, wrap="word", font="TkFixedFont", relief="flat",
+                               background="#fafafa", padx=6, pady=4, cursor="arrow")
+        dys = ttk.Scrollbar(df, orient="vertical", command=self.details.yview)
+        self.details.configure(yscrollcommand=dys.set)
+        dys.pack(side="right", fill="y")
+        self.details.pack(fill="both", expand=True)
+        self.details.tag_configure("head", font=("TkDefaultFont", 10, "bold"))
+        self.details.tag_configure("new", foreground="#1a5fb4")
+        self.details.tag_configure("replace", foreground="#813d9c")
+        self.details.tag_configure("kept", foreground="#77767b")
+        self.details.tag_configure("warn", foreground="#c64600")
+        self.details.tag_configure("text", font=("TkDefaultFont", 10))
+
+        # Status
+        st = ttk.Frame(outer)
+        st.pack(fill="x", pady=(8, 0))
+        self.status = ttk.Label(st, text="")
+        self.status.pack(side="left")
+        self.bar = ttk.Progressbar(st, length=260, mode="determinate")
+        self.bar.pack(side="right")
+
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        self.change_view()
+        self.refresh_buttons()
+        if not self.exiftool:
+            self.status.config(text="ExifTool is not installed - see message.")
+            root.after(200, lambda: messagebox.showerror(
+                APP_NAME, "ExifTool is needed to write photo metadata but isn't installed.\n\n"
+                          "Install it, then reopen Photo Dater:\n\n"
+                          "  sudo apt install libimage-exiftool-perl", parent=root))
+        else:
+            self.status.config(text="Choose your photos folder, then click Preview.")
+        root.after(100, self.poll)
+
+    # -- settings ------------------------------------------------------------
+    def options(self) -> core.Options:
+        month = MONTHS.index(self.month.get()) + 1
+        day = int(self.day.get())
+        core.dt.date(2001, month, day)  # raises ValueError for e.g. 31 February
+        return core.Options(use_folder_names=self.use_folders.get(), default_month=month,
+                            default_day=day, include_videos=self.videos.get())
+
+    def settings_key(self):
+        return (self.folder.get().strip(), self.use_folders.get(), self.videos.get(),
+                self.month.get(), self.day.get())
+
+    def counts(self) -> dict:
+        return core.count(self.rows)
+
+    # -- refreshing the window ---------------------------------------------------
+    def refresh_buttons(self):
+        c = self.counts()
+        n = c["will write"] + c["will redo"]
+        ready = not self.busy and self.planned_with == self.settings_key() and n > 0
+        self.write_btn.config(state="normal" if ready else "disabled",
+                              text=f"2.  Write changes to {plural(n, 'photo')}" if ready else "2.  Write changes")
+        self.preview_btn.config(state="disabled" if self.busy or not self.exiftool else "normal")
+        self.report_btn.config(state="normal" if self.rows and not self.busy else "disabled")
+        self.backups_btn.config(state="disabled" if self.busy else "normal")
+        stale = self.rows and self.planned_with != self.settings_key()
+        if stale and not self.busy:
+            self.summary.config(text="Settings changed - click Preview again.")
+        elif self.rows:
+            self.set_summary()
+        self.refresh_toolbar()
+
+    def set_summary(self):
+        c = self.counts()
+        if c["written"] or c["redone"] or c["FAILED"]:
+            parts = [f"{c['written']} dated" if c["written"] else "",
+                     f"{c['redone']} re-dated" if c["redone"] else "",
+                     f"{c['FAILED']} failed" if c["FAILED"] else ""]
+        else:
+            parts = [f"{c['will write']} will be dated",
+                     f"{c['will redo']} will be re-dated" if c["will redo"] else "",
+                     f"{c['already dated']} left as they are" if c["already dated"] else "",
+                     f"{c['skipped']} can't be dated" if c["skipped"] else ""]
+        self.summary.config(text="  ·  ".join(p for p in parts if p))
+
+    def selected(self) -> list[dict]:
+        return [self.rows[int(i)] for i in self.tree.selection()]
+
+    def refresh_toolbar(self):
+        sel = self.selected()
+        idle = not self.busy and self.planned_with == self.settings_key()
+        writable = [r for r in sel if r["readable"] and r["action"] not in ("written", "redone")]
+        self.sel_label.config(text=f"{len(sel)} selected" if sel else "Select photos to:")
+        self.redo_btn.config(state="normal" if idle and any(
+            r["_name_found"] and r["action"] in ("already dated", "excluded", "will redo") and r["existing"]
+            for r in writable) else "disabled")
+        self.setdate_btn.config(state="normal" if idle and writable else "disabled")
+        self.exclude_btn.config(state="normal" if idle and any(
+            r["action"] in ("will write", "will redo") for r in sel) else "disabled")
+        self.reset_btn.config(state="normal" if idle and any(r["file"] in self.overrides for r in sel)
+                              else "disabled")
+
+    def row_values(self, r: dict):
+        label = STATUS[r["action"]][0]
+        if r["action"] == "already dated" and r["mismatch"]:
+            label = "Has a date ≠ name"
+        new = r["date"][:16] if r["action"] in CHANGING else ""
+        note = r["note"]
+        if r["action"] in ("will write", "written"):
+            note = r["from"]
+        elif r["action"] in ("will redo", "redone"):
+            note = f"replaces current date · {r['from']}"
+        elif r["action"] == "excluded":
+            note = "you chose not to change it"
+        return (r["rel"], label, core.nice_date(r["existing"]) if r["existing"] else "—", new, note)
+
+    def update_counts(self):
+        for name, b in self.filter_buttons.items():
+            n = sum(1 for r in self.rows if FILTERS[name](r))
+            b.config(text=f"{name} ({n})" if self.rows else name)
+        mm = sum(1 for r in self.rows if r["existing"] and r["mismatch"] and r["action"] == "already dated")
+        view = self.filter.get()
+        self.hint_btn.pack_forget()
+        if self.rows and view == "Already dated" and mm:
+            self.hint_btn.config(text=f"Select the {mm} that don't match their name")
+            self.hint_btn.pack(side="right")
+        elif self.rows and view == "Date doesn't match name" and mm:
+            self.hint_btn.config(text=f"Redo all {mm} from their names")
+            self.hint_btn.pack(side="right")
+        self.root.after_idle(self.wrap_hint)
+
+    def wrap_hint(self):
+        w = self.hint_frame.winfo_width()
+        room = self.hint_btn.winfo_reqwidth() + 40 if self.hint_btn.winfo_ismapped() else 30
+        self.hint.config(wraplength=max(300, w - room))
+
+    def change_view(self):
+        self.hint.config(text=HINTS[self.filter.get()])
+        self.fill_table()
+
+    def fill_table(self):
+        self.tree.delete(*self.tree.get_children())
+        want = FILTERS[self.filter.get()]
+        first = None
+        for i, r in enumerate(self.rows):
+            if want(r):
+                self.tree.insert("", "end", iid=str(i), tags=(r["action"],), values=self.row_values(r))
+                first = first or str(i)
+        self.update_counts()
+        if first:
+            self.tree.selection_set(first)
+            self.tree.see(first)
+        self.on_select()
+
+    def update_rows(self, rows: list[dict]):
+        """Redraw only the rows that changed (keeps selection and scroll position)."""
+        index = {id(r): i for i, r in enumerate(self.rows)}
+        for r in rows:
+            iid = str(index[id(r)])
+            if self.tree.exists(iid):
+                self.tree.item(iid, values=self.row_values(r), tags=(r["action"],))
+        self.update_counts()
+        self.refresh_buttons()
+        self.show_details()
+
+    def on_select(self):
+        self.refresh_toolbar()
+        self.show_details()
+
+    def set_details(self, parts):
+        self.details.config(state="normal")
+        self.details.delete("1.0", "end")
+        for text, tag in parts:
+            self.details.insert("end", text, tag)
+        self.details.config(state="disabled")
+
+    def show_details(self):
+        sel = self.selected()
+        if not sel:
+            msg = ("Select a photo in the list to see exactly what will change in it." if self.rows else
+                   "Choose a folder and click Preview. Nothing is changed until you click Write changes.")
+            self.set_details([(msg, "text")])
+            return
+        if len(sel) > 1:
+            c = core.count(sel)
+            parts = [(f"{len(sel)} photos selected:\n", "head")]
+            for action, n in c.items():
+                if n and action in STATUS:
+                    parts.append((f"  {STATUS[action][0]}: {n}\n", "text"))
+            parts.append(("\nUse the buttons above the list to change what happens to them.", "kept"))
+            self.set_details(parts)
+            return
+        r = sel[0]
+        parts = [(r["rel"] + "\n", "head")]
+        if r["existing"]:
+            parts.append((f"Current date: {core.nice_date(r['existing'])}   ({r['existing_tag']})\n", "text"))
+        a = r["action"]
+        if a in CHANGING:
+            if a == "FAILED":
+                parts.append((f"Writing failed: {r['note']}\n", "warn"))
+            elif a in ("written", "redone"):
+                parts.append(("These changes were written:\n", "text"))
+            else:
+                parts.append((f"New date: {core.describe_date(r)}\n", "text"))
+                if a == "will redo":
+                    parts.append(("The current date will be replaced.\n", "replace"))
+            parts.append(("\n", ""))
+            changes = core.describe_changes(r, self.file_time.get(), self.backup.get())
+            for line, c in zip(core.format_changes(changes), changes):
+                tag = "kept" if c.new is None else "replace" if c.old and c.tag else "new"
+                parts.append(("  " + line + "\n", tag))
+            if a == "will redo" and not self.backup.get():
+                parts.append(("\n  Backups are off - the current date can't be restored afterwards.", "warn"))
+        elif a == "already dated":
+            nf = r["_name_found"]
+            if nf and r["mismatch"]:
+                parts.append((f"The name suggests {r['note'].replace('name says ', '')} - that's different.\n\n",
+                               "warn"))
+            elif nf:
+                parts.append(("The date matches the name.\n\n", "text"))
+            parts.append(("This photo will be left alone. To replace its date, click "
+                          + ("“Redo from name” or " if nf else "") + "“Set date…”.", "kept"))
+        elif a == "excluded":
+            parts.append(("You chose not to change this photo. Click “Undo my choice” to put it back.", "kept"))
+        else:
+            parts.append((f"Not changed - {r['note']}.\n\n", "warn"))
+            if r["readable"]:
+                parts.append(("To give it a date yourself, click “Set date…”.", "kept"))
+        self.set_details(parts)
+
+    # -- the user's choices for selected photos ----------------------------------
+    def apply_choice(self, r: dict, choice: tuple) -> bool:
+        """Apply 'redo' / 'date' / 'exclude' to a row. Returns False if it doesn't apply."""
+        kind = choice[0]
+        if kind == "redo":
+            if not (r["existing"] and r["_name_found"]):
+                return False
+            r["action"] = "will redo"
+            core.set_new_date(r, r["_name_found"], r["_name_from"])
+        elif kind == "date":
+            if not r["readable"]:
+                return False
+            f: core.Found = choice[1]
+            r["action"] = "will redo" if r["existing"] else "will write"
+            core.set_new_date(r, core.Found(f.when, f.precision, f.source), "typed in")
+        elif kind == "exclude":
+            if r["action"] not in ("will write", "will redo"):
+                return False
+            r["action"] = "excluded"
+        return True
+
+    def reset_row(self, r: dict):
+        auto = r["_auto"]
+        r["action"], r["note"] = auto["action"], auto["note"]
+        core.set_new_date(r, auto["found"], auto["from"])
+
+    def choose_for_selected(self, choice: tuple) -> tuple[int, int]:
+        changed, skipped = [], 0
+        for r in self.selected():
+            if r["action"] in ("written", "redone"):
+                skipped += 1
+                continue
+            if self.apply_choice(r, choice):
+                self.overrides[r["file"]] = choice
+                changed.append(r)
+            else:
+                skipped += 1
+        self.update_rows(changed)
+        return len(changed), skipped
+
+    def redo_selected(self):
+        n, skipped = self.choose_for_selected(("redo",))
+        msg = f"{plural(n, 'photo')} will be re-dated from {'its' if n == 1 else 'their'} name."
+        if skipped:
+            msg += f" {plural(skipped, 'other photo')} skipped (no date in the name or no date to redo) " \
+                   "- use “Set date…” for those."
+        self.status.config(text=msg + " Nothing is written until you click Write changes.")
+
+    def set_date_selected(self):
+        sel = [r for r in self.selected() if r["readable"]]
+        if not sel:
+            return
+        guess = (sel[0]["_name_found"].when.year if sel[0]["_name_found"] else
+                 core._date_parts(sel[0]["existing"])[0] if sel[0]["existing"] else 2000)
+        dlg = SetDateDialog(self.root, len(sel), guess, self.options())
+        self.root.wait_window(dlg)
+        if dlg.result:
+            n, _ = self.choose_for_selected(("date", dlg.result))
+            self.status.config(text=f"{plural(n, 'photo')} will get the date you typed. "
+                                    "Nothing is written until you click Write changes.")
+
+    def exclude_selected(self):
+        n, _ = self.choose_for_selected(("exclude",))
+        if n:
+            self.status.config(text=f"{plural(n, 'photo')} won't be changed.")
+
+    def reset_selected(self):
+        changed = []
+        for r in self.selected():
+            if r["file"] in self.overrides and r["action"] not in ("written", "redone"):
+                del self.overrides[r["file"]]
+                self.reset_row(r)
+                changed.append(r)
+        self.update_rows(changed)
+        self.status.config(text=f"{plural(len(changed), 'photo')} put back to what Photo Dater suggested.")
+
+    def hint_action(self):
+        mism = [str(i) for i, r in enumerate(self.rows)
+                if r["existing"] and r["mismatch"] and r["action"] == "already dated" and self.tree.exists(str(i))]
+        self.tree.selection_set(mism)
+        if mism:
+            self.tree.see(mism[0])
+        if self.filter.get() == "Date doesn't match name":
+            self.redo_selected()
+
+    def context_menu(self, event):
+        iid = self.tree.identify_row(event.y)
+        if iid and iid not in self.tree.selection():
+            self.tree.selection_set(iid)
+        self.refresh_toolbar()
+        for i, b in enumerate((self.redo_btn, self.setdate_btn, self.exclude_btn, self.reset_btn)):
+            self.menu.entryconfig(i, state=str(b.cget("state")))
+        self.menu.tk_popup(event.x_root, event.y_root)
+
+    def open_photo(self, event):
+        item = self.tree.identify_row(event.y) if event else (self.tree.selection() or [None])[0]
+        if item and shutil.which("xdg-open"):
+            subprocess.Popen(["xdg-open", self.rows[int(item)]["file"]],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def choose(self):
+        path = ask_folder(self.root, self.folder.get())
+        if path:
+            self.folder.set(path)
+
+    def set_busy(self, busy: bool):
+        self.busy = busy
+        self.root.config(cursor="watch" if busy else "")
+        self.refresh_buttons()
+
+    # -- preview / write -----------------------------------------------------------
+    def preview(self):
+        if self.busy or not self.exiftool:
+            return
+        folder = Path(self.folder.get().strip()).expanduser()
+        if not self.folder.get().strip() or not folder.exists():
+            messagebox.showwarning(APP_NAME, "Please choose a folder that exists.", parent=self.root)
+            return
+        try:
+            opts = self.options()
+        except ValueError:
+            messagebox.showwarning(APP_NAME, "That day doesn't exist in the chosen month.", parent=self.root)
+            return
+        if str(folder) != self.overrides_folder:
+            self.overrides, self.overrides_folder = {}, str(folder)
+        key = self.settings_key()
+        self.rows = []
+        self.fill_table()
+        self.summary.config(text="")
+        self.set_busy(True)
+
+        def work():
+            try:
+                rows, _ = core.plan(folder, opts, self.exiftool,
+                                    progress=lambda st, d, t: self.events.put(("progress", st, d, t)))
+                self.events.put(("planned", rows, key))
+            except Exception as e:  # noqa: BLE001 - show any failure to the user
+                self.events.put(("error", f"Couldn't scan the folder:\n\n{e}"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def write(self):
+        c = self.counts()
+        n_new, n_redo = c["will write"], c["will redo"]
+        if self.busy or not (n_new or n_redo) or self.planned_with != self.settings_key():
+            return
+        lines = []
+        if n_new:
+            lines.append(f"•  Add a date to {plural(n_new, 'photo')} that don't have one")
+        if n_redo:
+            lines.append(f"•  REPLACE the existing date in {plural(n_redo, 'photo')}")
+        msg = "Write these changes?\n\n" + "\n".join(lines) + "\n\n"
+        if self.backup.get():
+            msg += "A backup of each original is kept, so you can undo this later (Backups ▾ menu)."
+            ok = messagebox.askokcancel(APP_NAME, msg, parent=self.root)
+        else:
+            msg += "Backups are OFF - you won't be able to undo this. Continue anyway?"
+            ok = messagebox.askyesno(APP_NAME, msg, icon="warning", default="no", parent=self.root)
+        if not ok:
+            return
+        jobs = core.jobs_from_rows(self.rows, self.file_time.get())
+        backup = self.backup.get()
+        self.set_busy(True)
+
+        def work():
+            try:
+                ok_n, errors = core.write_dates(
+                    jobs, self.exiftool, backup=backup,
+                    progress=lambda d, t: self.events.put(("progress", "Writing ...", d, t)))
+                self.events.put(("written", ok_n, errors))
+            except Exception as e:  # noqa: BLE001
+                self.events.put(("error", f"Writing stopped with an error:\n\n{e}"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def save_report(self):
+        path = filedialog.asksaveasfilename(parent=self.root, defaultextension=".csv",
+                                            initialfile="photo_dater_report.csv",
+                                            filetypes=[("CSV spreadsheet", "*.csv")])
+        if path:
+            core.write_report(self.rows, Path(path), self.file_time.get(), self.backup.get())
+            self.status.config(text=f"Report saved to {path}")
+
+    # -- backups -----------------------------------------------------------------
+    def _backup_folder(self) -> Path | None:
+        folder = Path(self.folder.get().strip()).expanduser()
+        if not self.folder.get().strip() or not folder.is_dir():
+            messagebox.showwarning(APP_NAME, "Please choose your photos folder first.", parent=self.root)
+            return None
+        return folder
+
+    def restore_backups(self):
+        folder = self._backup_folder()
+        if not folder:
+            return
+        backups = find_backups(folder)
+        if not backups:
+            messagebox.showinfo(APP_NAME, "There are no backups in this folder, so there's nothing to undo.",
+                                parent=self.root)
+            return
+        if not messagebox.askokcancel(
+                APP_NAME, f"Put back the original version of {plural(len(backups), 'photo')}?\n\n"
+                          "Every photo in this folder that has a backup (photo.jpg_original) goes back to how "
+                          "it was before it was changed, and the backups are removed.", parent=self.root):
+            return
+        self._run_backup_cmd(["-restore_original"], folder, f"Put back {plural(len(backups), 'original')}.")
+
+    def delete_backups(self):
+        folder = self._backup_folder()
+        if not folder:
+            return
+        backups = find_backups(folder)
+        if not backups:
+            messagebox.showinfo(APP_NAME, "There are no backups in this folder.", parent=self.root)
+            return
+        if not messagebox.askyesno(
+                APP_NAME, f"Delete {plural(len(backups), 'backup')}?\n\nYour photos keep their new dates, "
+                          "but you won't be able to undo the changes any more.",
+                icon="warning", default="no", parent=self.root):
+            return
+        self._run_backup_cmd(["-delete_original!"], folder, f"Deleted {plural(len(backups), 'backup')}.")
+
+    def _run_backup_cmd(self, args, folder: Path, done_msg: str):
+        self.set_busy(True)
+        self.status.config(text="Working ...")
+        self.bar.config(mode="indeterminate")
+        self.bar.start(15)
+
+        def work():
+            r = subprocess.run([self.exiftool, "-q", "-q", *args, "-r", str(folder)],
+                               capture_output=True, text=True)
+            self.events.put(("backups", r.returncode, done_msg, (r.stderr or "").strip()))
+        threading.Thread(target=work, daemon=True).start()
+
+    # -- background thread -> window -------------------------------------------------
+    def poll(self):
+        try:
+            while True:
+                ev = self.events.get_nowait()
+                kind = ev[0]
+                if kind == "progress":
+                    _, stage, done, total = ev
+                    if total:
+                        self.bar.stop()
+                        self.bar.config(mode="determinate", maximum=total, value=done)
+                        self.status.config(text=f"{stage} {done} of {total}")
+                    else:
+                        self.bar.config(mode="indeterminate")
+                        self.bar.start(15)
+                        self.status.config(text=stage)
+                elif kind == "planned":
+                    _, rows, key = ev
+                    for r in rows:
+                        r["_auto"] = {"action": r["action"], "note": r["note"],
+                                      "found": r["_found"], "from": r["from"]}
+                        if r["file"] in self.overrides:
+                            if not self.apply_choice(r, self.overrides[r["file"]]):
+                                del self.overrides[r["file"]]
+                    self.rows, self.planned_with = rows, key
+                    self.bar.stop()
+                    self.bar.config(mode="determinate", maximum=100, value=100)
+                    self.set_busy(False)
+                    self.fill_table()
+                    c = self.counts()
+                    if not self.rows:
+                        self.status.config(text="No photos found in that folder.")
+                    else:
+                        self.status.config(text="PREVIEW - nothing has been changed yet. Click a photo to see "
+                                                "its changes, then click Write changes when you're happy.")
+                    if self.rows and not c["will write"] and not c["skipped"] and c["already dated"]:
+                        self.filter.set("Already dated")
+                        self.change_view()
+                elif kind == "written":
+                    _, ok, errors = ev
+                    core.mark_results(self.rows, errors)
+                    for r in self.rows:  # written photos are done; forget the choices made for them
+                        if r["action"] in ("written", "redone"):
+                            self.overrides.pop(r["file"], None)
+                    self.bar.config(mode="determinate", maximum=100, value=100)
+                    self.set_busy(False)
+                    self.filter.set("Will change")
+                    self.change_view()
+                    self.status.config(text=f"Done - {plural(ok, 'photo')} written" +
+                                            (f", {len(errors)} failed (see list)." if errors else "."))
+                    if errors:
+                        messagebox.showwarning(APP_NAME, f"{plural(ok, 'photo')} written, but "
+                                               f"{len(errors)} couldn't be. They're listed with the reason.",
+                                               parent=self.root)
+                    else:
+                        messagebox.showinfo(APP_NAME, f"Done! {plural(ok, 'photo')} updated.", parent=self.root)
+                elif kind == "backups":
+                    _, rc, done_msg, err = ev
+                    self.bar.stop()
+                    self.bar.config(mode="determinate", maximum=100, value=100)
+                    self.set_busy(False)
+                    if rc == 0:
+                        self.status.config(text=done_msg)
+                        messagebox.showinfo(APP_NAME, done_msg, parent=self.root)
+                        if self.rows:
+                            self.preview()  # show the folder as it is now
+                    else:
+                        messagebox.showerror(APP_NAME, f"That didn't fully work:\n\n{err[:500]}", parent=self.root)
+                elif kind == "error":
+                    self.bar.stop()
+                    self.set_busy(False)
+                    self.status.config(text="Stopped.")
+                    messagebox.showerror(APP_NAME, ev[1], parent=self.root)
+        except queue.Empty:
+            pass
+        self.root.after(100, self.poll)
+
+    def close(self):
+        if self.busy and not messagebox.askokcancel(
+                APP_NAME, "Photo Dater is still working. Quit anyway?\n\n"
+                          "(Photos already written keep their dates; the rest are left unchanged.)",
+                parent=self.root):
+            return
+        pending = sum(1 for r in self.rows if r["action"] in ("will write", "will redo"))
+        if pending and not self.busy and self.overrides and not messagebox.askokcancel(
+                APP_NAME, f"You haven't written your changes yet ({plural(pending, 'photo')}).\n\n"
+                          "Quit without writing them?", parent=self.root):
+            return
+        save_settings({"folder": self.folder.get().strip(), "use_folders": self.use_folders.get(),
+                       "backup": self.backup.get(), "file_time": self.file_time.get(),
+                       "videos": self.videos.get(), "month": self.month.get(), "day": self.day.get(),
+                       "geometry": self.root.geometry()})
+        self.root.destroy()
+
+
+def run(folder: str | None = None) -> int:
+    root = tk.Tk(className="photo-dater")
+    # Give the window manager several sizes so the title bar / taskbar / Alt-Tab icons are crisp.
+    here = Path(__file__).parent
+    images = []
+    for size in (16, 32, 48, 64, 128, 256):
+        for base in (Path("/usr/share/icons/hicolor"), here / "icons" / "hicolor"):
+            p = base / f"{size}x{size}" / "apps" / "photo-dater.png"
+            if p.exists():
+                try:
+                    images.append(tk.PhotoImage(file=str(p)))
+                except tk.TclError:
+                    pass
+                break
+    if not images and (here / "photo-dater.png").exists():
+        images.append(tk.PhotoImage(file=str(here / "photo-dater.png")))
+    if images:
+        root.iconphoto(True, *images)
+        root._icon_images = images  # keep references alive
+    app = App(root)
+    if folder:  # photo-dater --gui /path : open on that folder and preview straight away
+        app.folder.set(str(Path(folder).expanduser().resolve()))
+        root.after(300, app.preview)
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run())

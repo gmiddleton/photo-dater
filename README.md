@@ -1,0 +1,188 @@
+# Photo Dater
+
+A Linux app that adds the "date taken" to photos, using the year or date in their filenames.
+Photos that already have a date are left alone, unless you choose to redo them.
+
+![](photo-dater.png)
+
+## Install (Debian, Ubuntu, Mint and other Debian-based systems)
+
+```bash
+sudo apt install ./photo-dater_1.0.0_all.deb
+```
+
+Use `apt` rather than `dpkg -i`: apt automatically installs what the app needs (ExifTool, Python Tkinter
+and the zenity folder picker). Afterwards **Photo Dater** is in your applications menu, and the
+`photo-dater` command works in a terminal (`man photo-dater` for help).
+
+To remove it, run `sudo apt remove photo-dater`. Your photos aren't touched.
+
+### Rebuilding the package
+
+If you change the code, run `./build-deb.sh 1.0.1` to build a new `.deb`, giving it a new version number.
+
+## Using the app
+
+1. Open **Photo Dater** from your applications menu, or run `photo-dater --gui /path/to/photos` to open it
+   on a folder straight away.
+2. Click **Choose…** and pick your photos folder. It searches all the folders inside it too.
+3. Click **Preview**. This is preview mode: nothing is changed yet.
+   - The list opens on **No date yet**: the photos without a date. Photos that already have one are
+     under **Already dated** (see below if you want to redo any).
+   - **Will be dated** (blue) shows the date it found and where it found it.
+   - **Can't be dated** (orange) gives the reason, for example no year in the name.
+   - **Click a photo** to see exactly what will change in it, in the panel below the list. Each tag shows
+     its current value and its new value. Tags that are already set, such as an edit date, show as kept.
+     The panel also lists the file-time change and the backup, if those options are on.
+   - **Double-click** a photo to open it.
+4. When you're happy, click **Write changes to N photos** and confirm.
+
+**Save report…** saves the full list, with every change, as a spreadsheet (CSV).
+
+### Redoing photos that already have a date
+
+Photos that already have a date are never changed unless you choose to. In the preview:
+
+- Click **Already dated** to see them. Each row shows its **current date** next to the date its name
+  suggests, and the ones that don't match are marked **Has a date ≠ name**. A typical example is an
+  old photo that was scanned in 2015, so it carries the scan date.
+- **Select the ones that don't match their name** picks all the mismatched photos in one click.
+  The **Date doesn't match name** view shows only those.
+- With photos selected, use the buttons above the list (or right-click):
+  - **↻ Redo from name** replaces the photo's date with the one from its filename.
+  - **✎ Set date…** lets you type a year (plus the month and day if you know them). This works for any
+    photo, including ones Photo Dater couldn't date, like `IMG_1998.jpg`.
+  - **⊘ Don't change** leaves a photo alone.
+  - **↺ Undo my choice** puts a photo back to what Photo Dater suggested.
+- Click a photo to see **current value → new value** for every date tag. Replaced values are shown in purple.
+  When a date is replaced, every date tag the photo has (EXIF, XMP, IPTC, PNG) is updated, so no app
+  keeps showing the old date.
+- **Write changes** asks you to confirm, and says how many dates will be added and how many replaced.
+
+Changed your mind? The **Backups ▾** menu has **Undo all changes in this folder**, which puts the originals
+back. Once you're happy, **Delete backups** tidies up the `_original` files.
+
+### Getting to your NAS
+
+The app needs your NAS share to be reachable as a folder:
+
+- **Easiest:** open the NAS share in your file manager first (for example, Files → Other Locations →
+  `smb://nas-name/photos`). It then shows up in the **Choose…** picker under network locations.
+- **Faster for big libraries:** mount the share permanently (for example, at `/mnt/nas`) and pick that folder.
+
+You need write permission on the share.
+
+## What it understands
+
+| Filename                     | Date written            |
+|------------------------------|-------------------------|
+| `1998 Christmas.jpg`         | 1998-01-01 12:00        |
+| `2004-07 Cornwall.jpg`       | 2004-07-01 12:00        |
+| `2011.08.03 beach.jpg`       | 2011-08-03 12:00        |
+| `IMG_20150612_143201.jpg`    | 2015-06-12 14:32:01     |
+| `Photos/1987/party.jpg`      | 1987-01-01 12:00 (from the folder name; you can turn this off) |
+| `IMG_1998.jpg`               | skipped (camera file number, not a year) |
+| `Holiday 1999-2001.jpg`      | skipped (two different years) |
+
+When only the year is known, it uses 1 January by default; you can change this in the options.
+The time is set to noon, so a time-zone shift can't move a photo into a different year.
+
+## Photos that already have a date are left alone
+
+If a photo already has a date in any of these tags, it isn't touched:
+
+- EXIF `DateTimeOriginal`, `CreateDate`
+- XMP `DateTimeOriginal`, `DateCreated`, `CreateDate`
+- IPTC `DateCreated`
+- PNG `CreationTime`
+- QuickTime `CreateDate`
+
+There are two more safeguards:
+
+- If a file's metadata can't be read, the file is skipped.
+- When writing, a date tag is only filled in if it's empty. An existing value is never replaced.
+
+## Backups
+
+By default, each changed photo gets a backup copy saved next to it, named `photo.jpg_original`.
+
+When you're happy with the results, delete the backups:
+
+```bash
+exiftool -delete_original! -r "/path/to/photos"
+```
+
+To undo instead, put the originals back:
+
+```bash
+exiftool -restore_original -r "/path/to/photos"
+```
+
+## Command line
+
+Give `photo-dater` a path and it finds the photos with no date metadata, shows a preview of what will
+change, then asks before writing anything:
+
+```bash
+photo-dater /mnt/nas/photos
+```
+
+```
+Checked 12 photos: 10 have no date, 2 already have one.
+
+=== PREVIEW: 7 photos will get a date ===
+  1998 Christmas at home.jpg  ->  1998-01-01 12:00   (year '1998' from filename)
+  2004-07 Cornwall 012.jpg    ->  2004-07-01 12:00   (year+month '2004-07' from filename)
+  IMG_20150612_143201.jpg     ->  2015-06-12 14:32:01   (date+time '20150612_143201' from filename)
+  ...
+
+=== 3 photos can't be dated - not changed ===
+  Holiday 1999-2001.jpg  ambiguous: several years (1999, 2001)
+  IMG_1998.JPG           number looks like a camera file number, not a year
+
+Apply these changes to 7 photos? [y/N]
+```
+
+If some photos already have a date that doesn't match their name, the preview lists a few, and
+`--redo-mismatched` will replace them (the preview shows `current -> new` first).
+
+Add `--details` to see every tag's current and new value for each file:
+
+```
+  2011 edited.jpg             ->  2011-01-01 12:00   (year '2011' from filename)
+      EXIF DateTimeOriginal (date taken)    (empty)              ->  2011:01:01 12:00:00
+      EXIF CreateDate                       (empty)              ->  2011:01:01 12:00:00
+      EXIF ModifyDate                       2014:08:08 10:00:00  (already set - kept)
+      XMP DateCreated                       (empty)              ->  2011
+      XMP CreateDate                        (empty)              ->  2011:01:01 12:00:00
+      Backup copy                           saved as 2011 edited.jpg_original
+```
+
+| Flag | What it does |
+|------|--------------|
+| `--details` | Show every tag change per file in the preview. |
+| `--preview` | Preview only. It never asks and never writes. |
+| `--apply` | Write without asking. For scripts and scheduled jobs. |
+| `--show-all` | List every file. By default it shows the first 100 in each group. |
+| `--gui` | Open the app window on the folder instead. |
+| `--use-folder-names` | Take the year from the folder name when the filename has none. |
+| `--default-month M` | Month to use when only the year is known. |
+| `--default-day D` | Day to use when only the year is known. |
+| `--no-backup` | Don't keep `_original` backup copies. |
+| `--set-file-time` | Also set the file's modified date. |
+| `--include-videos` | Also process mp4 and mov files. |
+| `--report FILE` | Where to save the CSV list. The default is `photo_dater_report.csv`. |
+| `--redo-mismatched` | Also re-date photos whose existing date doesn't match the date in their name. |
+| `--redo-all` | Also re-date **all** photos that already have a date, from their names. |
+
+The CSV report lists every photo and its exact changes. If the command isn't run in an interactive
+terminal (for example, from cron), it previews only unless you add `--apply`.
+
+## Files
+
+- `photo_dater.py`: the date logic and command line.
+- `photo_dater_gui.py`: the app window.
+- `build-deb.sh`: builds the `.deb` package.
+- `icons/`: the app icon as SVG and as PNGs from 16 to 512 px. The `.deb` installs them into the system
+  icon theme, so Photo Dater has its icon in the applications menu, the dock and taskbar, and Alt-Tab.
+  If you edit the SVG, run `icons/make-icons.sh` to re-render the PNGs.

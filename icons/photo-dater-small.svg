@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Photo Dater</title>
+  <rect x="8" y="24" width="240" height="200" rx="32" fill="#3584e4"/>
+  <rect x="32" y="48" width="192" height="152" rx="16" fill="#ffffff"/>
+  <path d="M32 200 L104 112 L160 176 L224 120 L224 184 Q224 200 208 200 Z" fill="#33d17a"/>
+  <circle cx="184" cy="88" r="24" fill="#f6d32d"/>
+  <rect x="112" y="136" width="140" height="112" rx="24" fill="#e01b24"/>
+  <rect x="136" y="168" width="92" height="20" rx="6" fill="#ffffff"/>
+  <rect x="136" y="204" width="60" height="20" rx="6" fill="#ffffff"/>
+</svg>
