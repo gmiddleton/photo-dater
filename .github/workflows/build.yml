@@ -89,9 +89,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: {path: out}
-      - name: Create GitHub release with the installers
+      - name: Create (or update) the GitHub release with the installers
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" out/deb/*.deb out/dmg/*.dmg \
-            --repo "$GITHUB_REPOSITORY" --title "Photo Dater $GITHUB_REF_NAME" --generate-notes
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --title "Photo Dater $GITHUB_REF_NAME" --generate-notes
+          fi
+          gh release upload "$GITHUB_REF_NAME" out/deb/*.deb out/dmg/*.dmg --repo "$GITHUB_REPOSITORY" --clobber
