@@ -7,15 +7,31 @@ Photos that already have a date are left alone, unless you choose to redo them.
 
 ## Install (Debian, Ubuntu, Mint and other Debian-based systems)
 
-Download `photo-dater_<version>_all.deb` from the repository's **Releases** page. Then, in the folder you
-downloaded it to:
+There are two ways to get the `.deb` package. Install it the same way afterwards.
 
-```bash
-sudo apt install ./photo-dater_*_all.deb
-```
+**Option A: download it.** Get `photo-dater_<version>_all.deb` from the repository's **Releases** page,
+then skip to step 2 below, running it in the folder you downloaded the file to.
 
-This picks up whichever version you downloaded. If the folder has more than one, type the full filename
-instead, for example `./photo-dater_1.4.0_all.deb`.
+**Option B: build it from this repository.** Do step 1 first, because the `.deb` doesn't exist until
+you build it.
+
+1. Build the package. In the repository folder, run:
+
+   ```bash
+   ./build-deb.sh
+   ```
+
+   This creates `photo-dater_<version>_all.deb` in the same folder. It needs nothing extra:
+   `dpkg-deb` comes with every Debian-based system.
+
+2. Install it:
+
+   ```bash
+   sudo apt install ./photo-dater_*_all.deb
+   ```
+
+   This picks up whichever version is in the folder. If there's more than one, type the full filename
+   instead, for example `./photo-dater_1.4.0_all.deb`.
 
 Use `apt` rather than `dpkg -i`: apt automatically installs what the app needs (ExifTool, Python Tkinter
 and the zenity folder picker). Afterwards **Photo Dater** is in your applications menu, and the
@@ -25,8 +41,9 @@ To remove it, run `sudo apt remove photo-dater`. Your photos aren't touched.
 
 ### Rebuilding the package
 
-If you change the code, run `./build-deb.sh` to build a new `.deb` in this folder. It takes the version
-number from `__version__` in `photo_dater.py`.
+If you change the code, run `./build-deb.sh` again and then step 2 above to install the new version over
+the old one. The script takes the version number from `__version__` in `photo_dater.py`, so raise
+that number when you make changes.
 
 ## Install on a Mac
 
