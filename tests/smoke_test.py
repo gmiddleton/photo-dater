@@ -94,9 +94,17 @@ def main() -> int:
               and tags("1998 scan.jpg").get("EXIF:DateTimeOriginal") == "2015:03:03 09:00:00"
               and not list(folder.rglob("*_original")))
 
-        rc, out = run("--apply", "--redo-mismatched", "--use-folder-names")
+        rc, out = run("--apply", "--redo-mismatched", "--use-folder-names",
+                      "--report-dir", str(Path(tmp) / "reports"))
         print(out)
         check("apply exits cleanly", rc == 0)
+        reports = sorted((Path(tmp) / "reports").glob("Photo Dater report *"))
+        page = next((p for p in reports if p.suffix == ".html"), None)
+        html = page.read_text(encoding="utf-8") if page else ""
+        check("report saved after writing (page + spreadsheet)",
+              {p.suffix for p in reports} == {".html", ".csv"} and "Report saved:" in out)
+        check("report shows what changed", "Re-dated (existing date replaced)" in html
+              and "1998-01-01 12:00" in html and "2015-03-03 09:00" in html)
         t = tags("1998 Christmas.jpg")
         check("undated photo got its year", t.get("EXIF:DateTimeOriginal") == "1998:01:01 12:00:00"
               and str(t.get("XMP:DateCreated")) == "1998")

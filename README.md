@@ -102,6 +102,13 @@ On a Mac with Python from python.org, run `mac/build-mac.sh`. It writes `mac/dis
    - Click **Open test folder** to look at the copies in your photo app. You can delete the test folder
      afterwards.
 5. When you're happy, click **Write changes to N photos** and confirm.
+6. When it's finished, a **Finished** window shows how many photos were dated, re-dated, failed, couldn't
+   be dated, or were left alone. A **full report is saved automatically** in `Documents/Photo Dater reports`.
+   Click **Open report** to see it in your web browser.
+   - The report lists every photo with its date before and after, and where the new date came from.
+   - Problems are listed first, in plain English (for example "the folder is read-only").
+   - It also says how long the run took and how to undo it.
+   - A spreadsheet (CSV) copy is saved next to it.
 
 **Save report…** saves the full list, with every change, as a spreadsheet (CSV).
 
@@ -260,6 +267,7 @@ Add `--details` to see every tag's current and new value for each file:
 | `--set-file-time` | Also set the file's modified date. |
 | `--include-videos` | Also process mp4 and mov files. |
 | `--report FILE` | Where to save the CSV list. The default is `photo_dater_report.csv`. |
+| `--report-dir FOLDER` | Where to save the report after writing. The default is `~/Documents/Photo Dater reports`. |
 | `--redo-mismatched` | Also re-date photos whose existing date doesn't match the date in their name. |
 | `--redo-all` | Also re-date **all** photos that already have a date, from their names. |
 

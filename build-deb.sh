@@ -126,6 +126,10 @@ Also process mp4/mov files.
 .BI \-\-report " FILE"
 CSV report of every photo and its changes (default photo_dater_report.csv).
 .TP
+.BI \-\-report\-dir " FOLDER"
+Where to save the report (a web page and a spreadsheet) after writing
+(default: ~/Documents/Photo Dater reports).
+.TP
 .B \-\-redo\-mismatched
 Also re-date photos whose existing date doesn't match the date in their name.
 .TP

@@ -36,7 +36,7 @@ from pathlib import Path
 
 # Raise for every fix (1.4.2) or new feature (1.5.0) - see CLAUDE.md. Keep this line exactly
 # in this form: build-deb.sh, mac/PhotoDater.spec and mac/build-mac.sh read the number from it.
-__version__ = "1.4.1"
+__version__ = "1.5.0"
 try:  # the build scripts record which git commit a package was built from
     from _build_info import BUILD as __build__
 except ImportError:
@@ -352,6 +352,27 @@ def _write_args(changes: list[Change]) -> list[str]:
     return args
 
 
+FRIENDLY_ERRORS = [  # (text in ExifTool's message, what it means)
+    ("Error creating file", "couldn't save it - the folder is read-only or you don't have permission to change it"),
+    ("Error renaming", "couldn't save it - the folder is read-only or you don't have permission to change it"),
+    ("Permission denied", "no permission to change this file"),
+    ("No such file", "the file wasn't there any more (moved, deleted, or the NAS disconnected?)"),
+    ("not found", "the file wasn't there any more (moved, deleted, or the NAS disconnected?)"),
+    ("Not a valid", "the file is damaged, or isn't really the type its name says"),
+    ("Corrupted", "the file's metadata is damaged"),
+    ("No space", "the disk is full"),
+    ("Can't currently write", "this kind of file can't have dates written to it"),
+]
+
+
+def friendly_error(message: str) -> str:
+    """Plain-English version of an ExifTool error, keeping the original for anyone who needs it."""
+    for needle, meaning in FRIENDLY_ERRORS:
+        if needle.lower() in message.lower():
+            return f"{meaning} ({message.splitlines()[0][:200]})"
+    return message
+
+
 def jobs_from_rows(rows: list[dict], set_file_time: bool) -> list[tuple[str, list[Change]]]:
     return [(r["file"], describe_changes(r, set_file_time, backup=False))
             for r in rows if r["action"] in ("will write", "will redo")]
@@ -383,7 +404,7 @@ def write_dates(jobs: list[tuple[str, list[Change]]], exiftool: str, backup: boo
                     if r.returncode == 0:
                         ok += 1
                     else:
-                        errors.append((p, (r.stderr or r.stdout).strip() or "unknown error"))
+                        errors.append((p, friendly_error((r.stderr or r.stdout).strip() or "unknown error")))
             done += len(chunk)
             if progress:
                 progress(done, total)
@@ -646,6 +667,148 @@ def write_report(rows: list[dict], path: Path, set_file_time=False, backup=True)
                         "note": r["note"]})
 
 
+# ---------------------------------------------------------------------------
+# Report after a run: a readable page (HTML) and a spreadsheet (CSV)
+# ---------------------------------------------------------------------------
+
+REDO_LABELS = {"none": "no", "mismatched": "only those that didn't match their name", "all": "all of them",
+               "chosen": "only the ones you chose"}
+
+
+def reports_folder() -> Path:
+    base = Path.home() / "Documents"
+    return (base if base.is_dir() else Path.home()) / "Photo Dater reports"
+
+
+def _fmt_duration(seconds: float) -> str:
+    seconds = int(round(seconds))
+    if seconds < 60:
+        return f"{seconds} second{'s' if seconds != 1 else ''}"
+    m, s = divmod(seconds, 60)
+    if m < 60:
+        return f"{m} min {s} s"
+    h, m = divmod(m, 60)
+    return f"{h} h {m} min"
+
+
+def save_run_report(rows: list[dict], folder: Path, started: dt.datetime, finished: dt.datetime,
+                    backup: bool, set_file_time: bool, settings: dict | None = None,
+                    out_dir: Path | None = None) -> tuple[Path, Path]:
+    """Save the report of a finished run. Returns (html path, csv path)."""
+    out_dir = out_dir or reports_folder()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = f"Photo Dater report {finished:%Y-%m-%d %H.%M.%S} - {folder.name or 'photos'}"
+    stem = re.sub(r'[\\/:*?"<>|]', "_", stem)
+    html_path, csv_path = out_dir / f"{stem}.html", out_dir / f"{stem}.csv"
+    write_report(rows, csv_path, set_file_time, backup)
+    html_path.write_text(html_report(rows, folder, started, finished, backup, set_file_time, settings or {},
+                                     csv_path.name), encoding="utf-8")
+    return html_path, csv_path
+
+
+def html_report(rows: list[dict], folder: Path, started: dt.datetime, finished: dt.datetime,
+                backup: bool, set_file_time: bool, settings: dict, csv_name: str = "") -> str:
+    import html as h
+    c = count(rows)
+    groups = [  # (id, title, actions, open by default, columns)
+        ("failed", "Failed", {"FAILED"}, True, "Problem"),
+        ("redone", "Re-dated (existing date replaced)", {"redone"}, True, "Date from"),
+        ("written", "Dated", {"written"}, True, "Date from"),
+        ("skipped", "Couldn't be dated (not changed)", {"skipped"}, True, "Reason"),
+        ("excluded", "You chose not to change", {"excluded"}, False, ""),
+        ("kept", "Already had a date (left alone)", {"already dated", "will write", "will redo"}, False, "Note"),
+    ]
+    tiles = [("Dated", c["written"], "good"), ("Re-dated", c["redone"], "good"),
+             ("Failed", c["FAILED"], "bad" if c["FAILED"] else ""),
+             ("Couldn't be dated", c["skipped"], "warn" if c["skipped"] else ""),
+             ("Left alone", c["already dated"] + c["excluded"], "")]
+
+    def esc(x):
+        return h.escape(str(x))
+
+    def table(lst, extra):
+        out = ["<table><thead><tr><th>Photo</th><th>Date before</th><th>Date now</th>"
+               + (f"<th>{esc(extra)}</th>" if extra else "") + "</tr></thead><tbody>"]
+        for r in lst:
+            before = nice_date(r["existing"]) if r["existing"] else "—"
+            now = (r["date"][:16] if r["action"] in ("written", "redone") else before)
+            if extra == "Date from":
+                note = r["from"]
+            elif extra:
+                note = r["note"]
+            else:
+                note = ""
+            out.append(f"<tr><td class=p>{esc(r['rel'])}</td><td>{esc(before)}</td><td>{esc(now)}</td>"
+                       + (f"<td>{esc(note)}</td>" if extra else "") + "</tr>")
+        out.append("</tbody></table>")
+        return "".join(out)
+
+    sections = []
+    for gid, title, actions, is_open, extra in groups:
+        lst = [r for r in rows if r["action"] in actions]
+        if not lst:
+            continue
+        big = len(lst) > 500
+        sections.append(f"<details id={gid}{'' if (big or not is_open) else ' open'}><summary><h2>{esc(title)}"
+                        f" <span class=n>{len(lst)}</span></h2></summary>{table(lst, extra)}</details>")
+
+    undo = (f"<p>Backups of the originals were kept next to each photo (<code>photo.jpg_original</code>). "
+            f"To undo everything, use <b>Backups ▾ → Undo all changes in this folder</b> in Photo Dater, or run "
+            f"<code>exiftool -restore_original -r \"{esc(folder)}\"</code>. When you're happy, "
+            f"<b>Backups ▾ → Delete backups</b> frees the space.</p>") if backup else \
+        "<p>Backups were turned off for this run, so the changes can't be undone automatically.</p>"
+    opts = [("Folder", str(folder)), ("Started", f"{started:%Y-%m-%d %H:%M:%S}"),
+            ("Finished", f"{finished:%Y-%m-%d %H:%M:%S}"),
+            ("Time taken", _fmt_duration((finished - started).total_seconds())),
+            ("Photos checked", str(len(rows))), ("Backups", "kept" if backup else "off"),
+            ("File modified date set", "yes" if set_file_time else "no"),
+            *[(k, str(v)) for k, v in settings.items()],
+            ("Photo Dater", version_string())]
+    if csv_name:
+        opts.append(("Spreadsheet version", csv_name))
+    headline = ("Finished with problems - see “Failed” below" if c["FAILED"] else "Finished")
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo Dater report</title>
+<style>
+:root {{ --bg:#fbfaf8; --fg:#1d1c1a; --muted:#6b6862; --card:#ffffff; --line:#e4e1db;
+        --good:#1f7a45; --bad:#b42318; --warn:#a14f00; --accent:#1a5fb4; }}
+@media (prefers-color-scheme: dark) {{ :root {{ --bg:#1b1a19; --fg:#ecebe8; --muted:#a7a39c; --card:#242321;
+        --line:#3a3835; --good:#5cc98a; --bad:#ff8a80; --warn:#f0a35b; --accent:#8ab4f8; }} }}
+* {{ box-sizing: border-box; }}
+body {{ margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }}
+main {{ max-width:1100px; margin:0 auto; padding:28px 16px 60px; }}
+h1 {{ font-size:26px; margin:0 0 4px; }} .sub {{ color:var(--muted); margin:0 0 22px; overflow-wrap:anywhere; }}
+.tiles {{ display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin-bottom:22px; }}
+.tile {{ background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }}
+.tile .v {{ font-size:30px; font-weight:700; font-variant-numeric:tabular-nums; }}
+.tile .l {{ color:var(--muted); }} .good .v {{ color:var(--good); }} .bad .v {{ color:var(--bad); }} .warn .v {{ color:var(--warn); }}
+.box {{ background:var(--card); border:1px solid var(--line); border-radius:12px; padding:4px 18px; margin-bottom:22px; }}
+details {{ background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:14px; overflow:hidden; }}
+summary {{ cursor:pointer; padding:12px 18px; list-style:none; }} summary::-webkit-details-marker {{ display:none; }}
+summary h2 {{ display:inline; font-size:17px; margin:0; }} summary::before {{ content:"▸ "; color:var(--muted); }}
+details[open] summary::before {{ content:"▾ "; }}
+#failed summary h2 {{ color:var(--bad); }}
+.n {{ color:var(--muted); font-weight:500; }}
+.wrap {{ overflow-x:auto; }}
+table {{ width:100%; border-collapse:collapse; font-size:14px; }}
+th, td {{ text-align:left; padding:7px 18px; border-top:1px solid var(--line); vertical-align:top; }}
+th {{ color:var(--muted); font-weight:600; }} td {{ font-variant-numeric:tabular-nums; }}
+td.p {{ overflow-wrap:anywhere; min-width:200px; }}
+dl {{ display:grid; grid-template-columns:max-content 1fr; gap:4px 16px; margin:14px 0; }}
+dt {{ color:var(--muted); }} dd {{ margin:0; overflow-wrap:anywhere; }}
+code {{ font-size:13px; background:var(--bg); padding:1px 5px; border-radius:4px; overflow-wrap:anywhere; }}
+</style></head><body><main>
+<h1>Photo Dater report</h1>
+<p class=sub>{esc(headline)} · {esc(folder)} · {finished:%d %B %Y, %H:%M}</p>
+<div class=tiles>{"".join(f'<div class="tile {cls}"><div class=v>{n}</div><div class=l>{esc(lbl)}</div></div>'
+                          for lbl, n, cls in tiles)}</div>
+<div class=box>{undo}<dl>{"".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in opts)}</dl></div>
+{"".join(sections).replace("<table>", "<div class=wrap><table>").replace("</table>", "</table></div>")}
+</main></body></html>
+"""
+
+
 def describe_date(row: dict) -> str:
     f: Found = row["_found"]
     shown = f"{f.when:%Y-%m-%d %H:%M:%S}" if f.precision == "second" else f"{f.when:%Y-%m-%d %H:%M}"
@@ -759,6 +922,8 @@ def main(argv=None) -> int:
     ap.add_argument("--include-videos", action="store_true", help="also process mp4/mov files")
     ap.add_argument("--report", type=Path, default=Path("photo_dater_report.csv"),
                     help="CSV report path (default photo_dater_report.csv)")
+    ap.add_argument("--report-dir", metavar="FOLDER",
+                    help="where to save the report after writing (default: ~/Documents/Photo Dater reports)")
     ap.add_argument("--exiftool", default="exiftool", help="path to exiftool if not on PATH")
     args = ap.parse_args(argv)
 
@@ -838,6 +1003,7 @@ def main(argv=None) -> int:
             return 0
 
     print(f"\nWriting {len(jobs)} photos ...")
+    started = dt.datetime.now()
     ok, errors = write_dates(jobs, exiftool, backup=backup,
                              progress=lambda d, t: tty and print(f"\r  written {d}/{t}", end="", flush=True))
     if tty:
@@ -849,7 +1015,13 @@ def main(argv=None) -> int:
         print(f"  ! {path}: {msg}")
     if backup and ok:
         print(f"To undo: exiftool -restore_original -r \"{args.folder}\"")
-    print(f"Report updated: {args.report.resolve()}")
+    settings = {"Use folder names": "yes" if args.use_folder_names else "no",
+                "Year-only date": f"{args.default_day} {dt.date(2000, args.default_month, 1):%B}",
+                "Redo existing dates": REDO_LABELS[opts.redo]}
+    html_path, csv_path = save_run_report(rows, args.folder.resolve(), started, dt.datetime.now(), backup,
+                                          args.set_file_time, settings,
+                                          Path(args.report_dir).expanduser() if args.report_dir else None)
+    print(f"\nReport saved:\n  {html_path}\n  {csv_path}  (spreadsheet)")
     return 1 if errors else 0
 
 

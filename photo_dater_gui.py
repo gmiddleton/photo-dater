@@ -256,6 +256,51 @@ class TestResultsDialog(tk.Toplevel):
         self.geometry(f"+{max(0, x)}+{max(0, y)}")
 
 
+class FinishedDialog(tk.Toplevel):
+    """Summary shown when writing finishes, with a button to open the full report."""
+
+    def __init__(self, parent, c: dict, report: Path | None):
+        super().__init__(parent)
+        self.title("Finished")
+        self.transient(parent)
+        f = ttk.Frame(self, padding=18)
+        f.pack(fill="both", expand=True)
+        bad = c["FAILED"]
+        ttk.Label(f, text=("Finished - with some problems" if bad else "✓  Finished"),
+                  foreground="#c01c28" if bad else "#26a269",
+                  font=("TkDefaultFont", BASE + 4, "bold")).pack(anchor="w")
+        grid = ttk.Frame(f)
+        grid.pack(anchor="w", pady=(12, 8))
+        lines = [("Dated", c["written"], "#26a269"), ("Re-dated (date replaced)", c["redone"], "#26a269"),
+                 ("Failed", c["FAILED"], "#c01c28" if bad else None),
+                 ("Couldn't be dated", c["skipped"], None),
+                 ("Left alone", c["already dated"] + c["excluded"], None)]
+        for i, (label, n, colour) in enumerate(lines):
+            ttk.Label(grid, text=str(n), font=("TkDefaultFont", BASE + 2, "bold"),
+                      foreground=colour or "").grid(row=i, column=0, sticky="e", padx=(0, 10))
+            ttk.Label(grid, text=label).grid(row=i, column=1, sticky="w")
+        if bad:
+            ttk.Label(f, wraplength=460, justify="left", foreground="#c01c28",
+                      text="The photos that failed are listed with the reason in the report (and under "
+                           "“Will change” in the main window). Everything else was written.").pack(anchor="w")
+        if report:
+            ttk.Label(f, text="A full report has been saved in:", foreground="#555").pack(anchor="w", pady=(10, 0))
+            ttk.Label(f, text=str(report.parent), font="TkFixedFont").pack(anchor="w")
+        b = ttk.Frame(f)
+        b.pack(fill="x", pady=(16, 0))
+        ttk.Button(b, text="Close", command=self.destroy).pack(side="right")
+        if report:
+            ttk.Button(b, text="Show reports folder",
+                       command=lambda: open_in_file_manager(report.parent)).pack(side="right", padx=8)
+            ttk.Button(b, text="Open report", style="Primary.TButton",
+                       command=lambda: open_in_file_manager(report)).pack(side="right")
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.update_idletasks()
+        x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_reqwidth()) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_reqheight()) // 3
+        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+
 class App:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -808,6 +853,7 @@ class App:
         if not ok:
             return
         jobs = core.jobs_from_rows(self.rows, self.file_time.get())
+        self.write_started = core.dt.datetime.now()
         backup = self.backup.get()
         self.set_busy(True)
 
@@ -961,12 +1007,18 @@ class App:
                     self.change_view()
                     self.status.config(text=f"Done - {plural(ok, 'photo')} written" +
                                             (f", {len(errors)} failed (see list)." if errors else "."))
-                    if errors:
-                        messagebox.showwarning(APP_NAME, f"{plural(ok, 'photo')} written, but "
-                                               f"{len(errors)} couldn't be. They're listed with the reason.",
-                                               parent=self.root)
-                    else:
-                        messagebox.showinfo(APP_NAME, f"Done! {plural(ok, 'photo')} updated.", parent=self.root)
+                    report = None
+                    try:
+                        report, _csv = core.save_run_report(
+                            self.rows, Path(self.folder.get().strip()).expanduser(), self.write_started,
+                            core.dt.datetime.now(), self.backup.get(), self.file_time.get(), {
+                                "Use folder names": "yes" if self.use_folders.get() else "no",
+                                "Year-only date": f"{self.day.get()} {self.month.get()}",
+                                "Redo existing dates": core.REDO_LABELS["chosen"] if any(
+                                    r["action"] == "redone" for r in self.rows) else "no"})
+                    except OSError as e:
+                        self.status.config(text=f"Done, but the report couldn't be saved: {e}")
+                    FinishedDialog(self.root, self.counts(), report)
                 elif kind == "tested":
                     _, results, test_dir = ev
                     self.bar.stop()

@@ -77,6 +77,18 @@ class CapturedResults(g.TestResultsDialog):
 
 
 g.TestResultsDialog = CapturedResults
+FINISHED = []
+REPORTS = Path(tempfile.mkdtemp()) / "reports"
+core.reports_folder = lambda: REPORTS   # keep test reports out of ~/Documents
+
+
+class CapturedFinished(g.FinishedDialog):
+    def __init__(self, parent, c, report):
+        super().__init__(parent, c, report)
+        FINISHED.append((self, c, report))
+
+
+g.FinishedDialog = CapturedFinished
 
 tmp = tempfile.mkdtemp()
 folder = Path(tmp) / "photos"
@@ -162,6 +174,13 @@ def App(root):
               tag("sub/1980s scans/1880s c Unidentified girl (probably a Smith ancestor) tintype photo 1.jpg", "EXIF:DateTimeOriginal") == "1880:01:01 12:00:00")
         check("excluded photo untouched", tag("2011 edited.jpg", "EXIF:DateTimeOriginal") is None)
         check("matching date untouched", tag("2005-06 ok.jpg", "EXIF:DateTimeOriginal") == "2005:06:14 15:00:00")
+        dialog, c, report = FINISHED[-1]
+        check("finished window counts 4 dated + 2 re-dated", c["written"] == 4 and c["redone"] == 2)
+        html = report.read_text(encoding="utf-8") if report and report.exists() else ""
+        check("report saved automatically (page + spreadsheet)",
+              bool(html) and report.with_suffix(".csv").exists() and "Re-dated (existing date replaced)" in html)
+        shot(root, "4-finished")
+        dialog.destroy()
         shot(root, "4-done")
         app.restore_backups()
         wait(lambda: not app.busy, lambda: root.after(1500, lambda: wait(lambda: not app.busy, step3)))
