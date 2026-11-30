@@ -23,3 +23,6 @@
 - Changes to docs, tests or the build only don't need a new version.
 - Builds also record the git commit they came from, so `photo-dater --version` shows e.g.
   `1.4.1 (build 78a8bfa)`.
+- Releases are automatic: when a build of `main` passes, `.github/scripts/release.sh` publishes
+  `v<version>` with both installers if that version isn't released yet. So raising `__version__` and
+  pushing to `main` is all a release needs; never create release tags by hand.

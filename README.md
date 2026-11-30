@@ -286,18 +286,20 @@ Every push to GitHub runs `.github/workflows/build.yml`:
 
 The `.deb`, `.dmg` and screenshots are saved with each run (open the repository's **Actions** tab).
 
-To publish a new release with both installers attached:
+**Releases are automatic.** When a build of `main` passes every check (commit authorship, Linux and Mac),
+it reads the version from `__version__` in `photo_dater.py`. If that version hasn't been released yet, it
+publishes a release on the **Releases** page, for example `v1.5.0`. The release has:
 
-1. Set the new version number in `__version__` at the top of `photo_dater.py` (for example `"1.5.0"`).
-   Commit and push it to `main`.
-2. On GitHub, open **Releases → Draft a new release**, type the matching tag (`v1.5.0`), choose
-   **Create new tag on publish** with target `main`, and click **Publish release**.
+- the Mac `.dmg` and Linux `.deb` attached,
+- install instructions, and
+- a list of the changes since the previous release, taken from the commit messages.
 
-Publishing the tag starts the build. It tests everything again and attaches the `.dmg` and `.deb` to the
-release, usually within a few minutes. If you prefer the command line, pushing a tag
-(`git tag v1.5.0` then `git push origin v1.5.0`) does the same thing.
+To make a new release, just raise `__version__` (a fix: `1.5.0` → `1.5.1`; a new feature: `1.5.1` → `1.6.0`)
+and push to `main`. Pushes that don't change the version, such as docs or test changes, don't make a new
+release, and a build that fails never publishes one.
 
-The tag and `__version__` should match. The installers are named after `__version__`.
+If GitHub has no Mac machine free, the Mac build can be cancelled after waiting about 15 minutes, and then
+no release is made. Re-run the failed job from the **Actions** tab; the release is published when it passes.
 
 ## Files
 
