@@ -1,0 +1,2 @@
+# Python packages used to build the Mac app (kept up to date by Dependabot).
+pyinstaller==6.11.1

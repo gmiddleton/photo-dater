@@ -26,3 +26,13 @@
 - Releases are automatic: when a build of `main` passes, `.github/scripts/release.sh` publishes
   `v<version>` with both installers if that version isn't released yet. So raising `__version__` and
   pushing to `main` is all a release needs; never create release tags by hand.
+
+## Changes go through pull requests
+
+- `main` is protected by the "Protect main" ruleset: nobody pushes to it directly (no force pushes or
+  deletions either). Make changes on a new branch, push it, and open a pull request.
+- A pull request can only be merged when the `Commit authorship`, `Linux (.deb)` and
+  `macOS (.app / .dmg)` checks pass and a code owner (`.github/CODEOWNERS`: @gmiddleton) has approved it.
+  Graham can merge his own pull requests (repository admins may bypass the approval for pull requests).
+- Never commit real family names, places or photo filenames from Graham's library; use made-up examples
+  (the repository is public).

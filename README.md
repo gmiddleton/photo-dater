@@ -307,6 +307,20 @@ release, and a build that fails never publishes one.
 If GitHub has no Mac machine free, the Mac build can be cancelled after waiting about 15 minutes, and then
 no release is made. Re-run the failed job from the **Actions** tab; the release is published when it passes.
 
+## Contributing
+
+Changes to `main` go through pull requests. A pull request can be merged when:
+
+- the automatic checks pass (commit authorship, Linux and Mac builds and tests), and
+- a code owner (see `.github/CODEOWNERS`) has approved it.
+
+Dependabot opens pull requests to keep the build's dependencies up to date. To report a security problem,
+see `SECURITY.md`.
+
+## Licence
+
+Photo Dater is released under the MIT licence: see `LICENSE`.
+
 ## Files
 
 - `photo_dater.py`: the date logic and command line.

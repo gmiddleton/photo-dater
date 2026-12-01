@@ -1,0 +1,11 @@
+# Dependabot opens pull requests to keep the build's dependencies up to date.
+version: 2
+updates:
+  - package-ecosystem: github-actions   # actions used in .github/workflows
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      github-actions: {patterns: ["*"]}
+  - package-ecosystem: pip              # PyInstaller, used to build the Mac app
+    directory: /mac
+    schedule: {interval: weekly}

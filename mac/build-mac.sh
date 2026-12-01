@@ -29,7 +29,7 @@ printf 'BUILD = "%s"\n' "$(git -C .. describe --always --dirty 2>/dev/null || tr
 echo "==> Building the app with PyInstaller"
 "$PY" -m venv build/venv
 build/venv/bin/pip install -q --upgrade pip
-build/venv/bin/pip install -q "pyinstaller==6.11.1"
+build/venv/bin/pip install -q -r requirements-build.txt
 build/venv/bin/pyinstaller --noconfirm --clean --distpath dist --workpath build/pyinstaller PhotoDater.spec
 
 APP="dist/Photo Dater.app"
