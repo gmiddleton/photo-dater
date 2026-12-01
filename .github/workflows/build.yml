@@ -14,7 +14,7 @@ jobs:
     name: Commit authorship
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with: {fetch-depth: 0}   # check the whole history
       - name: No commits authored as Claude, no Claude attribution
         run: .github/scripts/check-authorship.sh
@@ -23,7 +23,7 @@ jobs:
     name: Linux (.deb)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install ExifTool and Tkinter
         run: sudo apt-get update -q && sudo apt-get install -y -q libimage-exiftool-perl python3-tk xvfb imagemagick
       - name: End-to-end test (command line)
@@ -36,13 +36,13 @@ jobs:
         run: |
           sudo apt-get install -y -q ./dist/photo-dater_*_all.deb
           photo-dater --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: photo-dater-linux
           path: |
             dist/*.deb
             screenshots-linux/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: deb, path: dist/*.deb}
 
   macos:
@@ -52,7 +52,7 @@ jobs:
       PYTHON: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3
       PHOTO_DATER_ARCH: universal2      # one app for Intel and Apple Silicon Macs
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install Python from python.org (universal2, includes Tkinter)
         run: |
           curl -fsSL -o python.pkg https://www.python.org/ftp/python/3.12.8/python-3.12.8-macos11.pkg
@@ -84,10 +84,10 @@ jobs:
           PHOTO_DATER_EXIFTOOL: mac/build/exiftool/exiftool
         run: |
           "$PYTHON" tests/gui_smoke.py screenshots-mac
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: screenshots-mac, path: screenshots-mac/}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: dmg, path: mac/dist/*.dmg}
 
   release:
@@ -99,11 +99,11 @@ jobs:
     runs-on: ubuntu-24.04
     concurrency: release   # never two releases at once
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with: {fetch-depth: 0}   # history and tags, for the list of changes
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: deb, path: out}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: dmg, path: out}
       - name: Publish the release (if this version isn't released yet)
         env:
