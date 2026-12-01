@@ -30,6 +30,9 @@ PHOTOS = {  # name: tags it already has
     "2011 edited.jpg": {"EXIF:ModifyDate": "2014:08:08 10:00:00"},
     "IMG_1998.JPG": {},
     "sub/1987/party.jpg": {},
+    # a scan saved by Photoshop Elements: it stamps the scan date as "created", which is NOT a date taken
+    "1969 09 Brighton beach donkeys.jpg": {"XMP-xmp:CreateDate": "2026:02:19 22:28:10", "EXIF:ModifyDate": "2026:02:19 22:28:10",
+                                            "XMP-xmp:CreatorTool": "Adobe Photoshop Elements 19.0 (Windows)"},
     # a year before 1900 in the name must win over a different year in the folder name
     "sub/1980s scans/1880s c Unidentified girl (probably a Smith ancestor) tintype photo 1.jpg": {},
 }
@@ -74,7 +77,7 @@ def main() -> int:
         rc, out = run("--preview", "--use-folder-names")
         print(out)
         check("preview exits cleanly", rc == 0)
-        check("preview finds 4 photos to date", "4 photos will get a date" in out)
+        check("preview finds 5 photos to date", "5 photos will get a date" in out)
         check("preview suggests --redo-mismatched", "--redo-mismatched" in out)
         check("preview changes nothing", not tags("1998 Christmas.jpg").get("EXIF:DateTimeOriginal"))
 
@@ -121,7 +124,11 @@ def main() -> int:
         t = tags("sub/1980s scans/1880s c Unidentified girl (probably a Smith ancestor) tintype photo 1.jpg")
         check("1880s tintype dated 1880 from its name, not 1980 from its folder",
               t.get("EXIF:DateTimeOriginal") == "1880:01:01 12:00:00" and str(t.get("XMP:DateCreated")) == "1880")
-        check("backups were made", len(list(folder.rglob("*_original"))) == 6)
+        t = tags("1969 09 Brighton beach donkeys.jpg")
+        check("Photoshop Elements scan dated Sept 1969 from '1969 09', scan date kept",
+              t.get("EXIF:DateTimeOriginal") == "1969:09:01 12:00:00" and str(t.get("XMP:DateCreated")) == "1969:09"
+              and str(t.get("XMP:CreateDate", "")).startswith("2026:02:19"))
+        check("backups were made", len(list(folder.rglob("*_original"))) == 7)
 
         rc, out = run("--preview", "--use-folder-names")
         check("second run has nothing to change", rc == 0 and "Nothing to change" in out)

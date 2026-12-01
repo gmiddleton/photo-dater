@@ -144,7 +144,7 @@ def App(root):
         app.filter.set("Will change")
         app.change_view()
         root.update()
-        check("write button counts 6 photos", "6 photos" in app.write_btn.cget("text"))
+        check("write button counts 7 photos", "7 photos" in app.write_btn.cget("text"))
         shot(root, "3-will-change")
         app.test_copies()   # "Test on copies" first
         wait(lambda: not app.busy and TEST_DIALOGS, step_tested)
@@ -175,7 +175,7 @@ def App(root):
         check("excluded photo untouched", tag("2011 edited.jpg", "EXIF:DateTimeOriginal") is None)
         check("matching date untouched", tag("2005-06 ok.jpg", "EXIF:DateTimeOriginal") == "2005:06:14 15:00:00")
         dialog, c, report = FINISHED[-1]
-        check("finished window counts 4 dated + 2 re-dated", c["written"] == 4 and c["redone"] == 2)
+        check("finished window counts 5 dated + 2 re-dated", c["written"] == 5 and c["redone"] == 2)
         html = report.read_text(encoding="utf-8") if report and report.exists() else ""
         check("report saved automatically (page + spreadsheet)",
               bool(html) and report.with_suffix(".csv").exists() and "Re-dated (existing date replaced)" in html)

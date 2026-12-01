@@ -36,7 +36,7 @@ from pathlib import Path
 
 # Raise for every fix (1.4.2) or new feature (1.5.0) - see CLAUDE.md. Keep this line exactly
 # in this form: build-deb.sh, mac/PhotoDater.spec and mac/build-mac.sh read the number from it.
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 try:  # the build scripts record which git commit a package was built from
     from _build_info import BUILD as __build__
 except ImportError:
@@ -76,8 +76,8 @@ RE_DATETIME = re.compile(
 RE_DATE = re.compile(
     rf"(?<!\d)(?P<y>(?:18|19|20)\d\d){SEP}(?P<m>[01]\d){SEP}(?P<d>[0-3]\d)(?!\d)"
 )
-# Year + month: 2004-07, 2004_07 (separator required, else "200407" is ambiguous)
-RE_YEAR_MONTH = re.compile(r"(?<!\d)(?P<y>(?:18|19|20)\d\d)[-_.](?P<m>[01]\d)(?!\d)")
+# Year + month: 2004-07, 2004_07, 2004 07 (a separator is required, else "200407" is ambiguous)
+RE_YEAR_MONTH = re.compile(r"(?<!\d)(?P<y>(?:18|19|20)\d\d)[-_. ](?P<m>[01]\d)(?!\d)")   # 1969-09, 1969 09
 # Year on its own (1880), or a decade (1880s, 1880's)
 RE_YEAR = re.compile(r"(?<!\d)(?P<y>(?:18|19|20)\d\d)(?!\d)")
 RE_DECADE_SUFFIX = re.compile(r"'?s(?![a-z])", re.IGNORECASE)
@@ -160,15 +160,17 @@ def iter_files(root: Path, include_videos: bool):
 # group-0 names as returned with -G0. (ModifyDate is not here: it's an edit date.)
 EXISTING_DATE_TAGS = {
     "EXIF:DateTimeOriginal": "EXIF:DateTimeOriginal",
-    "EXIF:CreateDate": "EXIF:CreateDate",
     "XMP-exif:DateTimeOriginal": "XMP:DateTimeOriginal",
     "XMP-photoshop:DateCreated": "XMP:DateCreated",
-    "XMP-xmp:CreateDate": "XMP:CreateDate",
     "IPTC:DateCreated": "IPTC:DateCreated",
     "PNG:CreationTime": "PNG:CreationTime",
-    "QuickTime:CreateDate": "QuickTime:CreateDate",
+    "QuickTime:CreateDate": "QuickTime:CreateDate",   # for videos this is the recording date
 }
-EXTRA_READ = {"EXIF:ModifyDate": "EXIF:ModifyDate", "IPTC:TimeCreated": "IPTC:TimeCreated",
+# Read too, but NOT a "date taken": EXIF CreateDate / XMP CreateDate are when the file was created or
+# digitised (e.g. the day a print was scanned, stamped by Photoshop Elements or a scanner). Photos that
+# only have these still get a date taken from their name, and these values are kept as they are.
+EXTRA_READ = {"EXIF:CreateDate": "EXIF:CreateDate", "XMP-xmp:CreateDate": "XMP:CreateDate",
+              "EXIF:ModifyDate": "EXIF:ModifyDate", "IPTC:TimeCreated": "IPTC:TimeCreated",
               "File:FileModifyDate": "File:FileModifyDate"}
 
 # File types ExifTool reports for the formats we handle (anything else = damaged/mislabelled).

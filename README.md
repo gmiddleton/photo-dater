@@ -153,6 +153,7 @@ You need write permission on the share.
 | `1880s c Smith ancestor tintype.jpg` | 1880-01-01 12:00 (a decade: "1880s" means the 1880s) |
 | `1885-06-12 wedding.jpg`     | 1885-06-12 12:00        |
 | `2004-07 Cornwall.jpg`       | 2004-07-01 12:00        |
+| `1969 09 Brighton beach.jpg`   | 1969-09-01 12:00        |
 | `2011.08.03 beach.jpg`       | 2011-08-03 12:00        |
 | `IMG_20150612_143201.jpg`    | 2015-06-12 14:32:01     |
 | `Photos/1987/party.jpg`      | 1987-01-01 12:00 (from the folder name; you can turn this off) |
@@ -167,13 +168,18 @@ The time is set to noon, so a time-zone shift can't move a photo into a differen
 
 ## Photos that already have a date are left alone
 
-If a photo already has a date in any of these tags, it isn't touched:
+If a photo already has a **date taken** in any of these tags, it isn't touched:
 
-- EXIF `DateTimeOriginal`, `CreateDate`
-- XMP `DateTimeOriginal`, `DateCreated`, `CreateDate`
+- EXIF `DateTimeOriginal`
+- XMP `DateTimeOriginal`, `DateCreated`
 - IPTC `DateCreated`
 - PNG `CreationTime`
-- QuickTime `CreateDate`
+- QuickTime `CreateDate` (the recording date of a video)
+
+EXIF and XMP `CreateDate` don't count as a date taken: they're when the *file* was created or digitised.
+Photoshop Elements, Lightroom and scanner software fill them in with the day a print was scanned or saved,
+for example. A photo that only has those still gets its date taken from its name, and the created/scan date
+is kept as it is.
 
 There are two more safeguards:
 
