@@ -36,7 +36,7 @@ from pathlib import Path
 
 # Raise for every fix (1.4.2) or new feature (1.5.0) - see CLAUDE.md. Keep this line exactly
 # in this form: build-deb.sh, mac/PhotoDater.spec and mac/build-mac.sh read the number from it.
-__version__ = "1.5.2"
+__version__ = "1.6.0"
 try:  # the build scripts record which git commit a package was built from
     from _build_info import BUILD as __build__
 except ImportError:
@@ -236,6 +236,13 @@ def matches_name(existing: str, found: Found) -> bool:
     w = found.when
     if found.precision == "decade":   # any date in the 1880s matches "1880s"
         return have[0] // 10 == w.year // 10
+    if found.precision in ("day", "second") and len(have) == 3:
+        # Allow a day either way: phone/camera names are sometimes in a different time zone (UTC)
+        # from the photo's own date, so "IMG_20150612_235959" can carry 2015-06-13 00:30 legitimately.
+        try:
+            return abs((dt.date(*have) - w.date()).days) <= 1
+        except ValueError:
+            return False
     want = {"year": (w.year,), "month": (w.year, w.month)}.get(found.precision, (w.year, w.month, w.day))
     n = min(len(have), len(want))
     return have[:n] == want[:n]
@@ -424,7 +431,7 @@ class Options:
     default_day: int = 1
     default_time: dt.time = dt.time(12, 0, 0)
     include_videos: bool = False
-    redo: str = "none"   # "none", "mismatched" or "all": which already-dated photos to re-date
+    redo: str = "mismatched"   # which already-dated photos to re-date: "none", "mismatched" (default) or "all"
 
 
 def find_exiftool(name: str = "exiftool") -> list[str] | None:
@@ -549,11 +556,41 @@ def plan(folder: Path, opts: Options, exiftool: str, progress=None):
 
 def count(rows: list[dict]) -> dict:
     c = {k: 0 for k in ("will write", "will redo", "already dated", "skipped", "excluded",
-                        "written", "redone", "FAILED", "mismatch")}
+                        "written", "redone", "FAILED", "mismatch", "verified")}
     for r in rows:
         c[r["action"]] = c.get(r["action"], 0) + 1
+        c["verified"] += bool(r.get("verified"))
         c["mismatch"] += bool(r["mismatch"] and r["action"] == "already dated")
     return c
+
+
+def verify_written(rows: list[dict], exiftool: list[str]) -> int:
+    """Read back every photo that was just written and check its date taken is the one planned
+    (and, when it came from the name, that it agrees with the filename). Photos that don't check
+    out are marked FAILED with the reason. Returns how many were checked and confirmed."""
+    done = [r for r in rows if r["action"] in ("written", "redone")]
+    if not done:
+        return 0
+    meta: dict[str, dict | None] = {}
+    for chunk in _chunks([Path(r["file"]) for r in done], 500):
+        meta.update(read_metadata(chunk, exiftool))
+    confirmed = 0
+    for r in done:
+        tags = meta.get(os.path.normpath(r["file"])) or {}
+        expected = _value("exif", r["_found"])
+        actual = tags.get("EXIF:DateTimeOriginal", "")
+        name = r.get("_name_found")
+        if actual[:19] != expected:
+            r["action"], r["verified"] = "FAILED", False
+            r["note"] = (f"written, but checking it afterwards found the date taken is "
+                         f"'{actual or 'empty'}' instead of '{expected}'")
+        elif name and not r["from"].startswith("typed") and not matches_name(actual, name):
+            r["action"], r["verified"] = "FAILED", False
+            r["note"] = f"date taken is {nice_date(actual)}, which doesn't match the filename ({name.source})"
+        else:
+            r["verified"] = True
+            confirmed += 1
+    return confirmed
 
 
 def mark_results(rows: list[dict], errors: list[tuple[str, str]]) -> None:
@@ -762,7 +799,10 @@ def html_report(rows: list[dict], folder: Path, started: dt.datetime, finished: 
     opts = [("Folder", str(folder)), ("Started", f"{started:%Y-%m-%d %H:%M:%S}"),
             ("Finished", f"{finished:%Y-%m-%d %H:%M:%S}"),
             ("Time taken", _fmt_duration((finished - started).total_seconds())),
-            ("Photos checked", str(len(rows))), ("Backups", "kept" if backup else "off"),
+            ("Photos checked", str(len(rows))),
+            ("Checked after writing", f"{c['verified']} of {c['written'] + c['redone'] + c['FAILED']} changed photos "
+                                      "read back and confirmed"),
+            ("Backups", "kept" if backup else "off"),
             ("File modified date set", "yes" if set_file_time else "no"),
             *[(k, str(v)) for k, v in settings.items()],
             ("Photo Dater", version_string())]
@@ -856,8 +896,8 @@ def print_preview(rows, c, limit, details, set_file_time, backup) -> None:
     if will:
         show_list(will, f"PREVIEW: {len(will)} photo{'s' if len(will) != 1 else ''} will get a date")
     if redo:
-        show_list(redo, f"PREVIEW: {len(redo)} photo{'s' if len(redo) != 1 else ''} already have a date "
-                        "that will be REPLACED  (current -> new)")
+        show_list(redo, f"PREVIEW: {len(redo)} photo{'s' if len(redo) != 1 else ''} already "
+                        f"{'have' if len(redo) != 1 else 'has'} a date that will be REPLACED  (current -> new)")
     if (will or redo) and not details:
         print("\n  Use --details to see every tag that changes in each file."
               + ("\n  A backup copy (name_original) is kept of each changed photo." if backup
@@ -876,7 +916,10 @@ def print_preview(rows, c, limit, details, set_file_time, backup) -> None:
             print(f"  {mm} of them {'have' if mm != 1 else 'has'} a date that doesn't match the year in the name, e.g.:")
             for r in [r for r in rows if r["mismatch"] and r["action"] == "already dated"][:5]:
                 print(f"    {r['rel']}  (has {nice_date(r['existing'])}, {r['note']})")
-            print("  To replace those with the date from the name, add --redo-mismatched")
+            print("  They're being kept because of --keep-mismatched; leave that out to correct them.")
+    if redo and any(r["mismatch"] for r in redo):
+        print("\nPhotos whose date doesn't match their filename are corrected from the name. To leave them as\n"
+              "they are, add --keep-mismatched.")
 
 
 def main(argv=None) -> int:
@@ -902,8 +945,11 @@ def main(argv=None) -> int:
                       help="try the changes on COPIES of one photo of each type, in TEST_FOLDER "
                            "(default: a new folder in ~/Pictures); your photos are not changed")
     redo = ap.add_mutually_exclusive_group()
+    redo.add_argument("--keep-mismatched", action="store_true",
+                      help="leave photos alone even when their existing date doesn't match the date in their name "
+                           "(by default those are corrected from the name)")
     redo.add_argument("--redo-mismatched", action="store_true",
-                      help="also re-date photos whose existing date doesn't match the date in their name")
+                      help="correct photos whose existing date doesn't match their name (the default)")
     redo.add_argument("--redo-all", "--force", action="store_true",
                       help="also re-date ALL photos that already have a date, from their names")
     ap.add_argument("--details", action="store_true",
@@ -941,7 +987,7 @@ def main(argv=None) -> int:
         H, M, S = (int(x) for x in args.default_time.split(":"))
         opts = Options(args.use_folder_names, args.default_month, args.default_day, dt.time(H, M, S),
                        args.include_videos,
-                       "all" if args.redo_all else "mismatched" if args.redo_mismatched else "none")
+                       "all" if args.redo_all else "none" if args.keep_mismatched else "mismatched")
         dt.date(2000, args.default_month, args.default_day)
     except ValueError:
         print("Invalid --default-month/--default-day/--default-time", file=sys.stderr)
@@ -1011,8 +1057,14 @@ def main(argv=None) -> int:
     if tty:
         print()
     mark_results(rows, errors)
+    confirmed = verify_written(rows, exiftool)
+    bad_after = [r for r in rows if r["action"] == "FAILED" and r["file"] not in dict(errors)]
+    errors += [(r["file"], r["note"]) for r in bad_after]
     write_report(rows, args.report, args.set_file_time, backup)
-    print(f"Done: {ok} written, {len(errors)} failed.")
+    print(f"Done: {ok - len(bad_after)} written and checked, {len(errors)} failed.")
+    print(f"Checked afterwards: {confirmed} photo{'s' if confirmed != 1 else ''} read back - "
+          + ("all have the date taken their filename says." if not bad_after else
+             f"{len(bad_after)} did NOT come out as expected (listed below)."))
     for path, msg in errors[:20]:
         print(f"  ! {path}: {msg}")
     if backup and ok:

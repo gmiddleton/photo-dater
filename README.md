@@ -166,9 +166,10 @@ scans work. A year in the filename always wins over a year in a folder name.
 When only the year is known, it uses 1 January by default; you can change this in the options.
 The time is set to noon, so a time-zone shift can't move a photo into a different year.
 
-## Photos that already have a date are left alone
+## Photos that already have a date
 
-If a photo already has a **date taken** in any of these tags, it isn't touched:
+If a photo already has a **date taken** that agrees with its filename, it isn't touched. These tags count as
+a date taken:
 
 - EXIF `DateTimeOriginal`
 - XMP `DateTimeOriginal`, `DateCreated`
@@ -181,10 +182,23 @@ Photoshop Elements, Lightroom and scanner software fill them in with the day a p
 for example. A photo that only has those still gets its date taken from its name, and the created/scan date
 is kept as it is.
 
-There are two more safeguards:
+**Dates that don't match the filename are corrected.** For example, a photo named "1933 …" that other
+software dated 2007 is re-dated to 1933 from its name. These show as **Will be re-dated** in the preview, with
+the old and new date, and you can keep any of them with **Don't change**. To leave all of them alone, untick
+**Correct dates that don't match the filename** in the app (or use `--keep-mismatched` on the command line).
+
+- **What counts as a match:** for a year in the name, the same year. For a decade ("1880s"), any year in that
+  decade. For a full date, the same day, give or take one, because phone and camera names are sometimes in
+  a different time zone from the photo's own date.
+- **The "last modified" date is kept.** Your file manager may show it as "Image Date Time". It's when the
+  file was last saved or scanned, not when the photo was taken.
+
+There are more safeguards:
 
 - If a file's metadata can't be read, the file is skipped.
-- When writing, a date tag is only filled in if it's empty. An existing value is never replaced.
+- When adding a date to a photo that has none, a date tag is only filled in if it's empty.
+- **Every photo is checked after writing.** It's read back to confirm its date taken is the one planned and
+  agrees with its filename. Any that don't are marked as failed in the Finished window and the report.
 
 ## Backups
 
@@ -274,7 +288,7 @@ Add `--details` to see every tag's current and new value for each file:
 | `--include-videos` | Also process mp4 and mov files. |
 | `--report FILE` | Where to save the CSV list. The default is `photo_dater_report.csv`. |
 | `--report-dir FOLDER` | Where to save the report after writing. The default is `~/Documents/Photo Dater reports`. |
-| `--redo-mismatched` | Also re-date photos whose existing date doesn't match the date in their name. |
+| `--keep-mismatched` | Leave photos alone even when their existing date doesn't match their name. By default those are corrected from the name. |
 | `--redo-all` | Also re-date **all** photos that already have a date, from their names. |
 
 The CSV report lists every photo and its exact changes. If the command isn't run in an interactive

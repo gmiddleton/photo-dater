@@ -47,7 +47,9 @@ jobs:
 
   macos:
     name: macOS (.app / .dmg)
-    runs-on: macos-latest
+    # Intel Macs: GitHub's Apple Silicon Mac machines are often too busy (jobs get cancelled after
+    # waiting). The app is still built "universal2", so it runs on both Intel and Apple Silicon Macs.
+    runs-on: macos-15-intel
     env:
       PYTHON: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3
       PHOTO_DATER_ARCH: universal2      # one app for Intel and Apple Silicon Macs
