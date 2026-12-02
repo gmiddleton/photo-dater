@@ -50,8 +50,9 @@ HINTS = {
                    "For orange ones, select them and click “Set date…”.",
     "Already dated": "These already have a date and are left alone. To replace a date, "
                      "select photos and click “Redo from name” or “Set date…”.",
-    "Date doesn't match name": "These have a date that's different from the year in their name "
-                               "(e.g. a 1998 photo with the date it was scanned).",
+    "Date doesn't match name": "These have a date that's different from their filename (e.g. a 1933 photo "
+                               "dated 2007). With “Correct dates that don't match the filename” on, they're "
+                               "re-dated from the name; use “Don't change” to keep one as it is.",
     "Will change": "Everything that will be written when you click “Write changes”. Not sure? Click "
                    "“Test on copies” first: it tries one photo of each type on copies and leaves your photos alone.",
 }
@@ -275,6 +276,8 @@ class FinishedDialog(tk.Toplevel):
                  ("Failed", c["FAILED"], "#c01c28" if bad else None),
                  ("Couldn't be dated", c["skipped"], None),
                  ("Left alone", c["already dated"] + c["excluded"], None)]
+        if c["verified"]:
+            lines.append(("Checked afterwards: date taken confirmed", c["verified"], "#26a269"))
         for i, (label, n, colour) in enumerate(lines):
             ttk.Label(grid, text=str(n), font=("TkDefaultFont", BASE + 2, "bold"),
                       foreground=colour or "").grid(row=i, column=0, sticky="e", padx=(0, 10))
@@ -351,6 +354,7 @@ class App:
         self.backup = tk.BooleanVar(value=s.get("backup", True))
         self.file_time = tk.BooleanVar(value=s.get("file_time", False))
         self.videos = tk.BooleanVar(value=s.get("videos", False))
+        self.fix_mismatched = tk.BooleanVar(value=s.get("fix_mismatched", True))
         self.month = tk.StringVar(value=s.get("month", "January"))
         self.day = tk.StringVar(value=str(s.get("day", 1)))
         ttk.Checkbutton(opt, variable=self.use_folders,
@@ -367,7 +371,10 @@ class App:
                         text="Also set the file's modified date").grid(row=2, column=1, sticky="w", padx=20)
         ttk.Checkbutton(opt, variable=self.videos,
                         text="Include videos (mp4, mov)").grid(row=2, column=2, sticky="w", padx=20)
-        for v in (self.use_folders, self.videos, self.month, self.day, self.folder):
+        ttk.Checkbutton(opt, variable=self.fix_mismatched,
+                        text="Correct dates that don't match the filename (e.g. a “1933 …” photo dated 2007)"
+                        ).grid(row=3, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        for v in (self.use_folders, self.videos, self.month, self.day, self.folder, self.fix_mismatched):
             v.trace_add("write", lambda *a: self.refresh_buttons())
         for v in (self.backup, self.file_time):
             v.trace_add("write", lambda *a: self.show_details())
@@ -505,11 +512,12 @@ class App:
         day = int(self.day.get())
         core.dt.date(2001, month, day)  # raises ValueError for e.g. 31 February
         return core.Options(use_folder_names=self.use_folders.get(), default_month=month,
-                            default_day=day, include_videos=self.videos.get())
+                            default_day=day, include_videos=self.videos.get(),
+                            redo="mismatched" if self.fix_mismatched.get() else "none")
 
     def settings_key(self):
         return (self.folder.get().strip(), self.use_folders.get(), self.videos.get(),
-                self.month.get(), self.day.get())
+                self.month.get(), self.day.get(), self.fix_mismatched.get())
 
     def counts(self) -> dict:
         return core.count(self.rows)
@@ -862,6 +870,9 @@ class App:
                 ok_n, errors = core.write_dates(
                     jobs, self.exiftool, backup=backup,
                     progress=lambda d, t: self.events.put(("progress", "Writing ...", d, t)))
+                core.mark_results(self.rows, errors)
+                self.events.put(("progress", "Checking the photos that were written ...", 0, 0))
+                core.verify_written(self.rows, self.exiftool)
                 self.events.put(("written", ok_n, errors))
             except Exception as e:  # noqa: BLE001
                 self.events.put(("error", f"Writing stopped with an error:\n\n{e}"))
@@ -996,8 +1007,7 @@ class App:
                         self.filter.set("Already dated")
                         self.change_view()
                 elif kind == "written":
-                    _, ok, errors = ev
-                    core.mark_results(self.rows, errors)
+                    _, ok, errors = ev   # rows were already marked and checked in the worker thread
                     for r in self.rows:  # written photos are done; forget the choices made for them
                         if r["action"] in ("written", "redone"):
                             self.overrides.pop(r["file"], None)
@@ -1005,8 +1015,9 @@ class App:
                     self.set_busy(False)
                     self.filter.set("Will change")
                     self.change_view()
-                    self.status.config(text=f"Done - {plural(ok, 'photo')} written" +
-                                            (f", {len(errors)} failed (see list)." if errors else "."))
+                    fc = self.counts()
+                    self.status.config(text=f"Done - {plural(fc['verified'], 'photo')} written and checked" +
+                                            (f", {fc['FAILED']} failed (see list)." if fc["FAILED"] else "."))
                     report = None
                     try:
                         report, _csv = core.save_run_report(
@@ -1064,6 +1075,7 @@ class App:
         save_settings({"folder": self.folder.get().strip(), "use_folders": self.use_folders.get(),
                        "backup": self.backup.get(), "file_time": self.file_time.get(),
                        "videos": self.videos.get(), "month": self.month.get(), "day": self.day.get(),
+                       "fix_mismatched": self.fix_mismatched.get(),
                        "geometry": self.root.geometry()})
         self.root.destroy()
 

@@ -115,6 +115,7 @@ def App(root):
     app = real_app(root)
     root.geometry(g.fit_to_screen(root, "1120x900+20+40"))
     app.use_folders.set(True)
+    app.fix_mismatched.set(False)   # walk through choosing them by hand; the default is checked in smoke_test
 
     def find(name):
         return next(str(i) for i, r in enumerate(app.rows) if r["rel"] == name)
@@ -129,7 +130,8 @@ def App(root):
         root.update()
         app.hint_action()  # "Select the N that don't match their name"
         picked = sorted(app.rows[int(i)]["rel"] for i in app.tree.selection())
-        check("mismatch button selects the 2 wrong dates", picked == ["1998 scan.jpg", "2012 party.png"])
+        check("mismatch button selects the 3 wrong dates",
+              picked == ["1933 nurse Smith 2.jpeg", "1998 scan.jpg", "2012 party.png"])
         app.redo_selected()
         app.tree.selection_set(find("1998 scan.jpg"))
         shot(root, "1-redo-preview")
@@ -144,7 +146,7 @@ def App(root):
         app.filter.set("Will change")
         app.change_view()
         root.update()
-        check("write button counts 7 photos", "7 photos" in app.write_btn.cget("text"))
+        check("write button counts 8 photos", "8 photos" in app.write_btn.cget("text"))
         shot(root, "3-will-change")
         app.test_copies()   # "Test on copies" first
         wait(lambda: not app.busy and TEST_DIALOGS, step_tested)
@@ -175,7 +177,8 @@ def App(root):
         check("excluded photo untouched", tag("2011 edited.jpg", "EXIF:DateTimeOriginal") is None)
         check("matching date untouched", tag("2005-06 ok.jpg", "EXIF:DateTimeOriginal") == "2005:06:14 15:00:00")
         dialog, c, report = FINISHED[-1]
-        check("finished window counts 5 dated + 2 re-dated", c["written"] == 5 and c["redone"] == 2)
+        check("finished window counts 5 dated + 3 re-dated, all 8 checked afterwards",
+              c["written"] == 5 and c["redone"] == 3 and c["verified"] == 8)
         html = report.read_text(encoding="utf-8") if report and report.exists() else ""
         check("report saved automatically (page + spreadsheet)",
               bool(html) and report.with_suffix(".csv").exists() and "Re-dated (existing date replaced)" in html)

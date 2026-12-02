@@ -144,8 +144,9 @@ CSV report of every photo and its changes (default photo_dater_report.csv).
 Where to save the report (a web page and a spreadsheet) after writing
 (default: ~/Documents/Photo Dater reports).
 .TP
-.B \-\-redo\-mismatched
-Also re-date photos whose existing date doesn't match the date in their name.
+.B \-\-keep\-mismatched
+Leave photos alone even when their existing date doesn't match the date in their name.
+By default such dates are corrected from the name.
 .TP
 .BR \-\-redo\-all " (or " \-\-force )
 Also re-date all photos that already have a date.

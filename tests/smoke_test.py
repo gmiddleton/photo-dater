@@ -30,6 +30,10 @@ PHOTOS = {  # name: tags it already has
     "2011 edited.jpg": {"EXIF:ModifyDate": "2014:08:08 10:00:00"},
     "IMG_1998.JPG": {},
     "sub/1987/party.jpg": {},
+    # a 1933 photo where other software stored a 2007 "Date Created": must be corrected from the name
+    "1933 nurse Smith 2.jpeg": {"XMP-photoshop:DateCreated": "2007:04:05 11:28:00", "EXIF:ModifyDate": "2007:04:05 11:28:00"},
+    # phone photo named in UTC just before midnight, dated half an hour later locally: that's a match
+    "IMG_20150612_235959.jpg": {"EXIF:DateTimeOriginal": "2015:06:13 00:30:00"},
     # a scan saved by Photoshop Elements: it stamps the scan date as "created", which is NOT a date taken
     "1969 09 Brighton beach donkeys.jpg": {"XMP-xmp:CreateDate": "2026:02:19 22:28:10", "EXIF:ModifyDate": "2026:02:19 22:28:10",
                                             "XMP-xmp:CreatorTool": "Adobe Photoshop Elements 19.0 (Windows)"},
@@ -78,7 +82,11 @@ def main() -> int:
         print(out)
         check("preview exits cleanly", rc == 0)
         check("preview finds 5 photos to date", "5 photos will get a date" in out)
-        check("preview suggests --redo-mismatched", "--redo-mismatched" in out)
+        check("preview corrects the 3 dates that don't match their name, by default",
+              "3 photos already have a date that will be REPLACED" in out and "--keep-mismatched" in out)
+        rc2, out2 = run("--preview", "--use-folder-names", "--keep-mismatched")
+        check("--keep-mismatched leaves them alone", rc2 == 0 and "REPLACED" not in out2
+              and "3 of them have a date that doesn't match" in out2)
         check("preview changes nothing", not tags("1998 Christmas.jpg").get("EXIF:DateTimeOriginal"))
 
         test_dir = Path(tmp) / "test copies"
@@ -128,7 +136,15 @@ def main() -> int:
         check("Photoshop Elements scan dated Sept 1969 from '1969 09', scan date kept",
               t.get("EXIF:DateTimeOriginal") == "1969:09:01 12:00:00" and str(t.get("XMP:DateCreated")) == "1969:09"
               and str(t.get("XMP:CreateDate", "")).startswith("2026:02:19"))
-        check("backups were made", len(list(folder.rglob("*_original"))) == 7)
+        t = tags("1933 nurse Smith 2.jpeg")
+        check("1933 photo with a 2007 'Date Created' corrected to 1933; its edit date kept",
+              t.get("EXIF:DateTimeOriginal") == "1933:01:01 12:00:00" and str(t.get("XMP:DateCreated")) == "1933"
+              and t.get("EXIF:ModifyDate") == "2007:04:05 11:28:00")
+        check("phone photo dated just after midnight (within a day of its name) left alone",
+              tags("IMG_20150612_235959.jpg").get("EXIF:DateTimeOriginal") == "2015:06:13 00:30:00")
+        check("every written photo was checked afterwards",
+              "Checked afterwards: 8 photos read back - all have the date taken their filename says." in out)
+        check("backups were made", len(list(folder.rglob("*_original"))) == 8)
 
         rc, out = run("--preview", "--use-folder-names")
         check("second run has nothing to change", rc == 0 and "Nothing to change" in out)
