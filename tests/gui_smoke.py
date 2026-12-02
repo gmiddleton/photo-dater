@@ -9,6 +9,7 @@ Opens sample photos, previews, re-dates the ones whose date doesn't match their 
 types a date for one, excludes one, writes, checks the files, then undoes via the backups.
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -91,6 +92,13 @@ class CapturedFinished(g.FinishedDialog):
 g.FinishedDialog = CapturedFinished
 
 tmp = tempfile.mkdtemp()
+# A fake "latest release" that's newer than this version, so the update banner should appear
+# (and the test never contacts GitHub).
+_rel = Path(tmp) / "latest.json"
+_rel.write_text(json.dumps({"tag_name": "v99.0.0", "html_url": "https://example.invalid/release", "assets": [
+    {"name": n, "size": 1, "browser_download_url": "https://example.invalid/" + n}
+    for n in ("photo-dater_99.0.0_all.deb", "PhotoDater-99.0.0-mac.dmg")]}))
+os.environ["PHOTO_DATER_UPDATE_URL"] = _rel.resolve().as_uri()
 folder = Path(tmp) / "photos"
 et = core.find_exiftool()
 assert et, "ExifTool not found (set PHOTO_DATER_EXIFTOOL)"
@@ -194,7 +202,15 @@ def App(root):
         app.overrides.clear()
         app.close()
 
-    wait(lambda: bool(app.rows) and not app.busy, step1)
+    def step0():
+        check("update banner offers the newer version",
+              app.banner.winfo_ismapped() and "99.0.0 is available" in app.banner_text.cget("text"))
+        step1()
+
+    # wait for the preview, and for the update check (it starts 1.5 s after opening)
+    started = __import__("time").time()
+    wait(lambda: bool(app.rows) and not app.busy and (app.banner.winfo_ismapped()
+                                                     or __import__("time").time() - started > 15), step0)
     root.after(120000, lambda: (log("TIMED OUT"), results.append(False), root.destroy()))
     return app
 

@@ -13,7 +13,7 @@ a = Analysis(
         (os.path.join(SPECPATH, "build", "exiftool"), "exiftool"),      # bundled ExifTool (Perl)
         (os.path.join(ROOT, "icons", "hicolor"), os.path.join("icons", "hicolor")),
     ],
-    hiddenimports=["photo_dater_gui", "_build_info"],
+    hiddenimports=["photo_dater_gui", "updater", "_build_info"],
     excludes=["unittest", "pydoc", "doctest", "lib2to3", "pip", "setuptools"],
 )
 pyz = PYZ(a.pure)
