@@ -372,6 +372,7 @@ class App:
         self.videos = tk.BooleanVar(value=s.get("videos", False))
         self.fix_mismatched = tk.BooleanVar(value=s.get("fix_mismatched", True))
         self.check_updates = tk.BooleanVar(value=s.get("check_updates", True))
+        self.local_copies = tk.BooleanVar(value=s.get("local_copies", False))
         self.month = tk.StringVar(value=s.get("month", "January"))
         self.day = tk.StringVar(value=str(s.get("day", 1)))
         ttk.Checkbutton(opt, variable=self.use_folders,
@@ -391,8 +392,12 @@ class App:
         ttk.Checkbutton(opt, variable=self.fix_mismatched,
                         text="Correct dates that don't match the filename (e.g. a “1933 …” photo dated 2007)"
                         ).grid(row=3, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(opt, variable=self.local_copies,
+                        text="Work on local copies (faster for photos on a NAS): copy to this computer, "
+                             "write the dates, then save back").grid(row=4, column=0, columnspan=4,
+                                                                     sticky="w", pady=(4, 0))
         ttk.Checkbutton(opt, variable=self.check_updates,
-                        text="Check for new versions when Photo Dater opens").grid(row=4, column=0, columnspan=4,
+                        text="Check for new versions when Photo Dater opens").grid(row=5, column=0, columnspan=4,
                                                                                     sticky="w", pady=(4, 0))
         for v in (self.use_folders, self.videos, self.month, self.day, self.folder, self.fix_mismatched):
             v.trace_add("write", lambda *a: self.refresh_buttons())
@@ -885,12 +890,13 @@ class App:
         jobs = core.jobs_from_rows(self.rows, self.file_time.get())
         self.write_started = core.dt.datetime.now()
         backup = self.backup.get()
+        local = self.local_copies.get()
         self.set_busy(True)
 
         def work():
             try:
                 ok_n, errors = core.write_dates(
-                    jobs, self.exiftool, backup=backup,
+                    jobs, self.exiftool, backup=backup, local_copies=local,
                     progress=lambda d, t: self.events.put(("progress", "Writing ...", d, t)))
                 core.mark_results(self.rows, errors)
                 self.events.put(("progress", "Checking the photos that were written ...", 0, 0))
@@ -1048,7 +1054,8 @@ class App:
                                 "Use folder names": "yes" if self.use_folders.get() else "no",
                                 "Year-only date": f"{self.day.get()} {self.month.get()}",
                                 "Redo existing dates": core.REDO_LABELS["chosen"] if any(
-                                    r["action"] == "redone" for r in self.rows) else "no"})
+                                    r["action"] == "redone" for r in self.rows) else "no",
+                                "Worked on local copies": "yes" if self.local_copies.get() else "no"})
                     except OSError as e:
                         self.status.config(text=f"Done, but the report couldn't be saved: {e}")
                     FinishedDialog(self.root, self.counts(), report)
@@ -1184,6 +1191,7 @@ class App:
                        "backup": self.backup.get(), "file_time": self.file_time.get(),
                        "videos": self.videos.get(), "month": self.month.get(), "day": self.day.get(),
                        "fix_mismatched": self.fix_mismatched.get(), "check_updates": self.check_updates.get(),
+                       "local_copies": self.local_copies.get(),
                        "geometry": self.root.geometry()})
 
     def close(self, force: bool = False):

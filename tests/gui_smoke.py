@@ -124,6 +124,7 @@ def App(root):
     root.geometry(g.fit_to_screen(root, "1120x900+20+40"))
     app.use_folders.set(True)
     app.fix_mismatched.set(False)   # walk through choosing them by hand; the default is checked in smoke_test
+    app.local_copies.set(True)      # write via local copies here (the normal mode is covered by smoke_test)
 
     def find(name):
         return next(str(i) for i, r in enumerate(app.rows) if r["rel"] == name)
