@@ -28,6 +28,8 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q libimage-exiftool-perl python3-tk xvfb imagemagick
       - name: End-to-end test (command line)
         run: python3 tests/smoke_test.py
+      - name: End-to-end test (command line, working on local copies)
+        run: python3 tests/smoke_test.py --local-copies
       - name: End-to-end test (app window)
         run: xvfb-run -s "-screen 0 1200x1000x24" python3 tests/gui_smoke.py screenshots-linux
       - name: Build .deb
@@ -81,6 +83,7 @@ jobs:
           TEST_EXIFTOOL: mac/build/exiftool/exiftool
         run: |
           "$PYTHON" tests/smoke_test.py "mac/dist/Photo Dater.app/Contents/MacOS/Photo Dater"
+          "$PYTHON" tests/smoke_test.py --local-copies "mac/dist/Photo Dater.app/Contents/MacOS/Photo Dater"
       - name: Launch the built app and take a screenshot
         run: |
           mkdir -p screenshots-mac

@@ -31,12 +31,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 # Raise for every fix (1.4.2) or new feature (1.5.0) - see CLAUDE.md. Keep this line exactly
 # in this form: build-deb.sh, mac/PhotoDater.spec and mac/build-mac.sh read the number from it.
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 try:  # the build scripts record which git commit a package was built from
     from _build_info import BUILD as __build__
 except ImportError:
@@ -387,9 +388,16 @@ def jobs_from_rows(rows: list[dict], set_file_time: bool) -> list[tuple[str, lis
             for r in rows if r["action"] in ("will write", "will redo")]
 
 
+TMP_SUFFIX = ".photo-dater-tmp"   # a finished copy waiting to replace its original (local-copies mode)
+
+
 def write_dates(jobs: list[tuple[str, list[Change]]], exiftool: str, backup: bool,
-                progress=None) -> tuple[int, list[tuple[str, str]]]:
+                progress=None, local_copies: bool = False) -> tuple[int, list[tuple[str, str]]]:
     """Apply the changes. Files needing identical changes share one ExifTool call.
+
+    local_copies: copy each batch to a work folder on this computer (in /tmp), write the dates there,
+    then put the results back. Much faster for photos on a NAS, where ExifTool's many small reads and
+    writes are slow over the network. Each original is replaced in one step (never half-written).
 
     Returns (number written, [(path, error message), ...]).
     """
@@ -398,26 +406,118 @@ def write_dates(jobs: list[tuple[str, list[Change]]], exiftool: str, backup: boo
         groups.setdefault(tuple(_write_args(changes)), []).append(path)
 
     ok, errors, done, total = 0, [], 0, len(jobs)
+    if local_copies:
+        _remove_stale_work_folders()
     for args, paths in groups.items():
-        for chunk in _chunks(paths, 200):
-            cmd = [*exiftool, "-q", "-m", "-charset", "filename=utf8", "-P", *args]
-            if not backup:
-                cmd.append("-overwrite_original")
-            cmd.append("--")
-            res = subprocess.run(cmd + list(chunk), capture_output=True, text=True, encoding="utf-8")
-            if res.returncode == 0:
-                ok += len(chunk)
-            else:  # retry one by one so one bad file doesn't sink the batch
-                for p in chunk:
-                    r = subprocess.run(cmd + [p], capture_output=True, text=True, encoding="utf-8")
-                    if r.returncode == 0:
-                        ok += 1
-                    else:
-                        errors.append((p, friendly_error((r.stderr or r.stdout).strip() or "unknown error")))
+        for chunk in (_size_chunks(paths) if local_copies else _chunks(paths, 200)):
+            if local_copies:
+                n, errs = _write_via_local_copies(chunk, args, exiftool, backup)
+            else:
+                n, errs = _run_exiftool(chunk, args, exiftool, backup)
+            ok += n
+            errors += errs
             done += len(chunk)
             if progress:
                 progress(done, total)
     return ok, errors
+
+
+def _run_exiftool(paths: list[str], args, exiftool: list[str], backup: bool) -> tuple[int, list[tuple[str, str]]]:
+    """Run one ExifTool write over paths; if it fails, retry one by one so one bad file doesn't sink the rest."""
+    cmd = [*exiftool, "-q", "-m", "-charset", "filename=utf8", "-P", *args]
+    if not backup:
+        cmd.append("-overwrite_original")
+    cmd.append("--")
+    res = subprocess.run(cmd + list(paths), capture_output=True, text=True, encoding="utf-8")
+    if res.returncode == 0:
+        return len(paths), []
+    ok, errors = 0, []
+    for p in paths:
+        r = subprocess.run(cmd + [p], capture_output=True, text=True, encoding="utf-8")
+        if r.returncode == 0:
+            ok += 1
+        else:
+            errors.append((p, friendly_error((r.stderr or r.stdout).strip() or "unknown error")))
+    return ok, errors
+
+
+def _size_chunks(paths: list[str], max_files: int = 50, max_bytes: int = 2 * 1024 ** 3):
+    """Batches small enough that the local work folder never holds more than ~2 GB at once."""
+    batch, size = [], 0
+    for p in paths:
+        try:
+            n = os.path.getsize(p)
+        except OSError:
+            n = 0
+        if batch and (len(batch) >= max_files or size + n > max_bytes):
+            yield batch
+            batch, size = [], 0
+        batch.append(p)
+        size += n
+    if batch:
+        yield batch
+
+
+def _remove_stale_work_folders(older_than_hours: float = 1.0) -> None:
+    """Tidy up work folders left in /tmp by a run that was killed (e.g. a power cut)."""
+    import time
+    for d in Path(tempfile.gettempdir()).glob("photo-dater-work-*"):
+        try:
+            if time.time() - d.stat().st_mtime > older_than_hours * 3600:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def _write_via_local_copies(paths: list[str], args, exiftool: list[str],
+                            backup: bool) -> tuple[int, list[tuple[str, str]]]:
+    work = Path(tempfile.mkdtemp(prefix="photo-dater-work-"))
+    try:
+        local_of, errors = {}, []
+        for i, p in enumerate(paths):
+            local = work / f"{i:05d}{Path(p).suffix}"
+            try:
+                shutil.copy2(p, local)   # keeps the file's modified time
+                local_of[p] = str(local)
+            except OSError as e:
+                errors.append((p, friendly_error(f"couldn't copy it to this computer: {e}")))
+        _, errs = _run_exiftool(list(local_of.values()), args, exiftool, backup=False)
+        failed_local = dict(errs)
+        original_of = {v: k for k, v in local_of.items()}
+        errors += [(original_of[lp], msg) for lp, msg in failed_local.items()]
+        ok = 0
+        for p, local in local_of.items():
+            if local in failed_local:
+                continue
+            try:
+                _put_back(local, p, backup)
+                ok += 1
+            except OSError as e:
+                errors.append((p, friendly_error(f"couldn't save it back: {e}")))
+        return ok, errors
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _put_back(local: str, original: str, backup: bool) -> None:
+    """Replace original with the finished local copy, safely:
+    1. upload it next to the original under a temporary name,
+    2. if backups are on, keep the original as name_original (like ExifTool; an existing backup is kept),
+    3. swap the new file into place in one step, so the photo is never missing or half-written."""
+    tmp = original + TMP_SUFFIX
+    shutil.copy2(local, tmp)
+    try:
+        if backup:
+            keep = original + "_original"
+            if not os.path.exists(keep):
+                try:
+                    os.link(original, keep)          # instant where the NAS supports it
+                except OSError:
+                    shutil.copy2(original, keep)
+        os.replace(tmp, original)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 # ---------------------------------------------------------------------------
@@ -965,6 +1065,9 @@ def main(argv=None) -> int:
                     help="time to use when none is in the filename (default 12:00:00, avoids time-zone date shifts)")
     ap.add_argument("--no-backup", action="store_true",
                     help="don't keep ExifTool's 'name.jpg_original' backup copies")
+    ap.add_argument("--local-copies", action="store_true",
+                    help="copy photos to this computer (in /tmp) to write the dates, then save them back; "
+                         "faster for photos on a NAS")
     ap.add_argument("--set-file-time", action="store_true",
                     help="also set the file's modified time to the photo date")
     ap.add_argument("--include-videos", action="store_true", help="also process mp4/mov files")
@@ -1052,7 +1155,9 @@ def main(argv=None) -> int:
 
     print(f"\nWriting {len(jobs)} photos ...")
     started = dt.datetime.now()
-    ok, errors = write_dates(jobs, exiftool, backup=backup,
+    if args.local_copies:
+        print(f"  (working on local copies in {tempfile.gettempdir()}, then saving them back)")
+    ok, errors = write_dates(jobs, exiftool, backup=backup, local_copies=args.local_copies,
                              progress=lambda d, t: tty and print(f"\r  written {d}/{t}", end="", flush=True))
     if tty:
         print()
@@ -1071,7 +1176,8 @@ def main(argv=None) -> int:
         print(f"To undo: exiftool -restore_original -r \"{args.folder}\"")
     settings = {"Use folder names": "yes" if args.use_folder_names else "no",
                 "Year-only date": f"{args.default_day} {dt.date(2000, args.default_month, 1):%B}",
-                "Redo existing dates": REDO_LABELS[opts.redo]}
+                "Redo existing dates": REDO_LABELS[opts.redo],
+                "Worked on local copies": "yes" if args.local_copies else "no"}
     html_path, csv_path = save_run_report(rows, args.folder.resolve(), started, dt.datetime.now(), backup,
                                           args.set_file_time, settings,
                                           Path(args.report_dir).expanduser() if args.report_dir else None)

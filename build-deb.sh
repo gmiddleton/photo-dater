@@ -132,6 +132,10 @@ Month and day used when only the year is known (default 1 January).
 .B \-\-no\-backup
 Do not keep ExifTool's backup copies (name.jpg_original).
 .TP
+.B \-\-local\-copies
+Copy the photos to this computer (in /tmp) to write the dates, then save them back; faster for
+photos on a NAS.
+.TP
 .B \-\-set\-file\-time
 Also set each file's modification time.
 .TP

@@ -50,7 +50,12 @@ def check(what, ok):
 
 
 def main() -> int:
-    app = sys.argv[1:] or [sys.executable, str(ROOT / "photo_dater.py")]
+    argv = sys.argv[1:]
+    local = "--local-copies" in argv   # run the real write in "work on local copies" mode
+    argv = [a for a in argv if a != "--local-copies"]
+    app = argv or [sys.executable, str(ROOT / "photo_dater.py")]
+    if local:
+        print("(writing in --local-copies mode)")
     et = (["perl", os.environ["TEST_EXIFTOOL"]] if os.environ.get("TEST_EXIFTOOL")
           else core.find_exiftool())
     env = {k: v for k, v in os.environ.items() if k != "PHOTO_DATER_EXIFTOOL"}  # app must find its own
@@ -105,8 +110,9 @@ def main() -> int:
               and tags("1998 scan.jpg").get("EXIF:DateTimeOriginal") == "2015:03:03 09:00:00"
               and not list(folder.rglob("*_original")))
 
+        work_before = set(Path(tempfile.gettempdir()).glob("photo-dater-work-*"))
         rc, out = run("--apply", "--redo-mismatched", "--use-folder-names",
-                      "--report-dir", str(Path(tmp) / "reports"))
+                      "--report-dir", str(Path(tmp) / "reports"), *(["--local-copies"] if local else []))
         print(out)
         check("apply exits cleanly", rc == 0)
         reports = sorted((Path(tmp) / "reports").glob("Photo Dater report *"))
@@ -145,6 +151,9 @@ def main() -> int:
         check("every written photo was checked afterwards",
               "Checked afterwards: 8 photos read back - all have the date taken their filename says." in out)
         check("backups were made", len(list(folder.rglob("*_original"))) == 8)
+        check("nothing left behind (no temporary files next to the photos, no work folders)",
+              not list(folder.rglob("*.photo-dater-tmp"))
+              and set(Path(tempfile.gettempdir()).glob("photo-dater-work-*")) == work_before)
 
         rc, out = run("--preview", "--use-folder-names")
         check("second run has nothing to change", rc == 0 and "Nothing to change" in out)

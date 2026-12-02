@@ -165,6 +165,20 @@ The app needs your NAS share to be reachable as a folder:
 
 You need write permission on the share.
 
+**Work on local copies (faster on a NAS).** Writing dates means ExifTool reads and rewrites each file in
+many small steps, which is slow over a network. With **Work on local copies** ticked (off by default;
+`--local-copies` on the command line), Photo Dater instead:
+
+1. copies the photos to this computer, into a work folder in `/tmp`, in batches of up to 50 photos or
+   2 GB, so a big library never fills your disk,
+2. writes the dates into those copies,
+3. uploads each finished copy next to its original and swaps it into place in one step, so a photo on the
+   NAS is never half-written or missing, even if the run is interrupted,
+4. deletes the work folder.
+
+Backups (`photo.jpg_original`), undo and the check after writing work exactly as usual. Each report notes
+whether local copies were used and how long the run took, so you can compare the two modes on your NAS.
+
 ## What it understands
 
 | Filename                     | Date written            |
@@ -304,6 +318,7 @@ Add `--details` to see every tag's current and new value for each file:
 | `--default-month M` | Month to use when only the year is known. |
 | `--default-day D` | Day to use when only the year is known. |
 | `--no-backup` | Don't keep `_original` backup copies. |
+| `--local-copies` | Work on copies in `/tmp`, then save them back. Faster for photos on a NAS. |
 | `--set-file-time` | Also set the file's modified date. |
 | `--include-videos` | Also process mp4 and mov files. |
 | `--report FILE` | Where to save the CSV list. The default is `photo_dater_report.csv`. |
