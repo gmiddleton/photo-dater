@@ -36,7 +36,7 @@ from pathlib import Path
 
 # Raise for every fix (1.4.2) or new feature (1.5.0) - see CLAUDE.md. Keep this line exactly
 # in this form: build-deb.sh, mac/PhotoDater.spec and mac/build-mac.sh read the number from it.
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 try:  # the build scripts record which git commit a package was built from
     from _build_info import BUILD as __build__
 except ImportError:

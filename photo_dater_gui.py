@@ -14,6 +14,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 import photo_dater as core
+import updater
 
 APP_NAME = "Photo Dater"
 IS_MAC = core.IS_MAC
@@ -330,8 +331,23 @@ class App:
         style.configure("Treeview", rowheight=24)
         style.configure("Horizontal.TProgressbar", background="#3584e4", troughcolor="#e6e6e6")
 
+        # Update banner: hidden until a newer version is found
+        self.update_info = None
+        self.banner = tk.Frame(root, bg="#1a5fb4", padx=14, pady=8)
+        self.banner_text = tk.Label(self.banner, bg="#1a5fb4", fg="white", anchor="w", justify="left",
+                                    font=("TkDefaultFont", BASE, "bold"))
+        self.banner_text.pack(side="left", fill="x", expand=True)
+        self.banner_close = tk.Button(self.banner, text="✕", command=self.hide_banner, relief="flat",
+                                      bg="#1a5fb4", fg="white", activebackground="#1c71d8", bd=0)
+        self.banner_close.pack(side="right", padx=(8, 0))
+        self.banner_update = ttk.Button(self.banner, text="Update now", command=self.start_update)
+        self.banner_update.pack(side="right", padx=(8, 0))
+        self.banner_notes = ttk.Button(self.banner, text="What's new", command=self.open_release_page)
+        self.banner_notes.pack(side="right")
+
         outer = ttk.Frame(root, padding=14)
         outer.pack(fill="both", expand=True)
+        self.outer = outer
         ttk.Label(outer, text=APP_NAME, style="Title.TLabel").pack(anchor="w")
         ttk.Label(outer, foreground="#555",
                   text="Adds the \"date taken\" to photos using the year or date in their filenames. "
@@ -355,6 +371,7 @@ class App:
         self.file_time = tk.BooleanVar(value=s.get("file_time", False))
         self.videos = tk.BooleanVar(value=s.get("videos", False))
         self.fix_mismatched = tk.BooleanVar(value=s.get("fix_mismatched", True))
+        self.check_updates = tk.BooleanVar(value=s.get("check_updates", True))
         self.month = tk.StringVar(value=s.get("month", "January"))
         self.day = tk.StringVar(value=str(s.get("day", 1)))
         ttk.Checkbutton(opt, variable=self.use_folders,
@@ -374,6 +391,9 @@ class App:
         ttk.Checkbutton(opt, variable=self.fix_mismatched,
                         text="Correct dates that don't match the filename (e.g. a “1933 …” photo dated 2007)"
                         ).grid(row=3, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(opt, variable=self.check_updates,
+                        text="Check for new versions when Photo Dater opens").grid(row=4, column=0, columnspan=4,
+                                                                                    sticky="w", pady=(4, 0))
         for v in (self.use_folders, self.videos, self.month, self.day, self.folder, self.fix_mismatched):
             v.trace_add("write", lambda *a: self.refresh_buttons())
         for v in (self.backup, self.file_time):
@@ -505,6 +525,8 @@ class App:
         else:
             self.status.config(text="Choose your photos folder, then click Preview.")
         root.after(100, self.poll)
+        if self.check_updates.get():
+            root.after(1500, self.check_for_update)
 
     # -- settings ------------------------------------------------------------
     def options(self) -> core.Options:
@@ -1052,6 +1074,31 @@ class App:
                             self.preview()  # show the folder as it is now
                     else:
                         messagebox.showerror(APP_NAME, f"That didn't fully work:\n\n{err[:500]}", parent=self.root)
+                elif kind == "update-found":
+                    self.update_info = ev[1]
+                    u = ev[1]
+                    self.show_banner(f"Photo Dater {u.version} is available - you have {core.__version__}.",
+                                     update_label="Update now" if updater.can_install() else "Download")
+                elif kind == "update-progress":
+                    _, done, total = ev
+                    pct = f" {done * 100 // total}%" if total else ""
+                    self.show_banner(f"Downloading Photo Dater {self.update_info.version}...{pct}", buttons=False)
+                elif kind == "update-status":
+                    self.show_banner(ev[1], buttons=False)
+                elif kind == "update-installed":
+                    self.set_busy(False)
+                    self.show_banner(f"Photo Dater {self.update_info.version} is installed.",
+                                     update_label="Restart now", update_cmd=self.restart_app)
+                elif kind == "update-mac-ready":
+                    _, staged, target = ev
+                    self.show_banner(f"Restarting into Photo Dater {self.update_info.version}...", buttons=False)
+                    updater.swap_mac(staged, target, os.getpid())
+                    self.close(force=True)
+                    return
+                elif kind == "update-failed":
+                    self.set_busy(False)
+                    self.show_banner(f"The update didn't work: {ev[1]}", update_label="Download it yourself",
+                                     update_cmd=self.open_release_page)
                 elif kind == "error":
                     self.bar.stop()
                     self.set_busy(False)
@@ -1061,7 +1108,89 @@ class App:
             pass
         self.root.after(100, self.poll)
 
-    def close(self):
+    # -- updates --------------------------------------------------------------------
+    def check_for_update(self):
+        def work():
+            try:
+                u = updater.check(core.__version__)
+            except Exception:  # noqa: BLE001 - offline, rate-limited...: say nothing
+                return
+            if u:
+                self.events.put(("update-found", u))
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_banner(self, text, buttons=True, update_label="Update now", update_cmd=None):
+        self.banner_text.config(text=text)
+        for w in (self.banner_update, self.banner_notes, self.banner_close):
+            w.pack_forget()
+        if buttons:
+            self.banner_close.pack(side="right", padx=(8, 0))
+            self.banner_update.config(text=update_label, command=update_cmd or self.start_update)
+            self.banner_update.pack(side="right", padx=(8, 0))
+            if update_cmd is None:
+                self.banner_notes.pack(side="right")
+        if not self.banner.winfo_ismapped():
+            self.banner.pack(fill="x", before=self.outer)
+
+    def hide_banner(self):
+        self.banner.pack_forget()
+
+    def open_release_page(self):
+        if self.update_info and self.update_info.page_url:
+            open_in_file_manager(self.update_info.page_url)
+
+    def start_update(self):
+        u = self.update_info
+        if not u:
+            return
+        if not updater.can_install():
+            self.open_release_page()
+            return
+        if self.busy:
+            messagebox.showinfo(APP_NAME, "Photo Dater is busy. Update when it has finished.", parent=self.root)
+            return
+        msg = f"Download and install Photo Dater {u.version}?\n\n"
+        msg += ("You'll be asked for your password to install it." if updater.how_installed() == "deb" else
+                "Photo Dater will close, update itself and open again.")
+        if any(r["action"] in ("will write", "will redo") for r in self.rows):
+            msg += "\n\nChanges you haven't written yet will be lost."
+        if not messagebox.askokcancel(APP_NAME, msg, parent=self.root):
+            return
+        self.set_busy(True)
+
+        def work():
+            try:
+                path = updater.download(u, lambda d, t: self.events.put(("update-progress", d, t)))
+                if updater.how_installed() == "deb":
+                    self.events.put(("update-status", f"Installing Photo Dater {u.version}..."))
+                    updater.install_deb(path)
+                    self.events.put(("update-installed",))
+                else:
+                    target = updater.current_app_bundle()
+                    if not target:
+                        raise RuntimeError("couldn't find where Photo Dater is installed")
+                    self.events.put(("update-mac-ready", updater.prepare_mac(path, target), target))
+            except Exception as e:  # noqa: BLE001
+                self.events.put(("update-failed", str(e)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def restart_app(self):
+        subprocess.Popen(updater.restart_command(), start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.close(force=True)
+
+    def save_settings(self):
+        save_settings({"folder": self.folder.get().strip(), "use_folders": self.use_folders.get(),
+                       "backup": self.backup.get(), "file_time": self.file_time.get(),
+                       "videos": self.videos.get(), "month": self.month.get(), "day": self.day.get(),
+                       "fix_mismatched": self.fix_mismatched.get(), "check_updates": self.check_updates.get(),
+                       "geometry": self.root.geometry()})
+
+    def close(self, force: bool = False):
+        if force:
+            self.save_settings()
+            self.root.destroy()
+            return
         if self.busy and not messagebox.askokcancel(
                 APP_NAME, "Photo Dater is still working. Quit anyway?\n\n"
                           "(Photos already written keep their dates; the rest are left unchanged.)",
@@ -1072,11 +1201,7 @@ class App:
                 APP_NAME, f"You haven't written your changes yet ({plural(pending, 'photo')}).\n\n"
                           "Quit without writing them?", parent=self.root):
             return
-        save_settings({"folder": self.folder.get().strip(), "use_folders": self.use_folders.get(),
-                       "backup": self.backup.get(), "file_time": self.file_time.get(),
-                       "videos": self.videos.get(), "month": self.month.get(), "day": self.day.get(),
-                       "fix_mismatched": self.fix_mismatched.get(),
-                       "geometry": self.root.geometry()})
+        self.save_settings()
         self.root.destroy()
 
 

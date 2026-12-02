@@ -112,6 +112,26 @@ On a Mac with Python from python.org, run `mac/build-mac.sh`. It writes `mac/dis
 
 **Save report…** saves the full list, with every change, as a spreadsheet (CSV).
 
+### Updates
+
+When Photo Dater opens, it checks GitHub for a newer release. If there is one, a blue banner appears at the
+top of the window: **"Photo Dater X is available"**, with **What's new** and **Update now**.
+
+- **Update now** downloads the installer for your computer and checks its fingerprint (SHA-256) against
+  the one GitHub publishes. Then it installs it:
+  - **Linux:** the system asks for your password, then the new `.deb` is installed. Click **Restart now**
+    to use it.
+  - **Mac:** Photo Dater closes, replaces itself with the new version where it's installed (e.g.
+    Applications), and opens again.
+- The check is a single request to GitHub. Nothing about your photos is sent. If you're offline, nothing
+  happens.
+- **Turning it off:** untick **Check for new versions when Photo Dater opens** in the options.
+- **When it can't update itself,** for example when running from a copy of the code rather than the
+  installed app, the button opens the release page so you can download it yourself.
+
+Updates arrive from version 1.7.0 onwards. Install 1.7.0 by hand once, and the banner takes care of
+later versions.
+
 ### Redoing photos that already have a date
 
 Photos that already have a date are never changed unless you choose to. In the preview:

@@ -36,6 +36,12 @@ jobs:
         run: |
           sudo apt-get install -y -q ./dist/photo-dater_*_all.deb
           photo-dater --version
+      - name: Updater test (really upgrades the installed .deb to a fake newer version)
+        run: |
+          cp -r . "$RUNNER_TEMP/fake-src"
+          sed -i 's/^__version__ = ".*"/__version__ = "99.0.0"/' "$RUNNER_TEMP/fake-src/photo_dater.py"
+          "$RUNNER_TEMP/fake-src/build-deb.sh" "" "$RUNNER_TEMP/fake"
+          sudo python3 tests/update_test.py --deb "$RUNNER_TEMP/fake/photo-dater_99.0.0_all.deb"
       - uses: actions/upload-artifact@v7
         with:
           name: photo-dater-linux
@@ -67,6 +73,9 @@ jobs:
           lipo -archs "mac/dist/Photo Dater.app/Contents/MacOS/Photo Dater"
           "mac/dist/Photo Dater.app/Contents/MacOS/Photo Dater" --version | tee version.txt
           grep -q "Photo Dater.app" version.txt   # must use the ExifTool inside the app
+      - name: Updater test (swaps the app from the .dmg in over an installed copy)
+        run: |
+          "$PYTHON" tests/update_test.py --mac-app "mac/dist/Photo Dater.app" --dmg mac/dist/PhotoDater-*-mac.dmg
       - name: End-to-end test of the built app (command line)
         env:
           TEST_EXIFTOOL: mac/build/exiftool/exiftool
