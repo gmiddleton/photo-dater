@@ -111,7 +111,7 @@ jobs:
       run: {shell: bash}   # Git Bash, so the build script is the same kind as the Linux and Mac ones
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}   # python.org's build, which includes Tkinter
       - name: Install Inno Setup (makes the setup program)
         run: |
