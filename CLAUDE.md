@@ -15,8 +15,8 @@
 
 ## Version numbers: raise them with every change
 
-- `__version__` in `photo_dater.py` is the single version number (the .deb, the Mac app and the
-  window title all read it). Keep that line in the form `__version__ = "X.Y.Z"`.
+- `__version__` in `photo_dater.py` is the single version number (the .deb, the Mac and Windows apps
+  and the window title all read it). Keep that line in the form `__version__ = "X.Y.Z"`.
 - Every commit that changes how the app behaves must raise it, in the same commit:
   - a **fix** raises the last number: `1.4.1` → `1.4.2`
   - a **new feature** raises the middle number and resets the last: `1.4.2` → `1.5.0`
@@ -24,15 +24,15 @@
 - Builds also record the git commit they came from, so `photo-dater --version` shows e.g.
   `1.4.1 (build 78a8bfa)`.
 - Releases are automatic: when a build of `main` passes, `.github/scripts/release.sh` publishes
-  `v<version>` with both installers if that version isn't released yet. So raising `__version__` and
+  `v<version>` with all three installers if that version isn't released yet. So raising `__version__` and
   pushing to `main` is all a release needs; never create release tags by hand.
 
 ## Changes go through pull requests
 
 - `main` is protected by the "Protect main" ruleset: nobody pushes to it directly (no force pushes or
   deletions either). Make changes on a new branch, push it, and open a pull request.
-- A pull request can only be merged when the `Commit authorship`, `Linux (.deb)` and
-  `macOS (.app / .dmg)` checks pass and a code owner (`.github/CODEOWNERS`: @gmiddleton) has approved it.
+- A pull request can only be merged when the `Commit authorship`, `Linux (.deb)`, `macOS (.app / .dmg)`
+  and `Windows (setup .exe)` checks pass and a code owner (`.github/CODEOWNERS`: @gmiddleton) has approved it.
   Graham can merge his own pull requests (repository admins may bypass the approval for pull requests).
 - Never commit real family names, places or photo filenames from Graham's library; use made-up examples
   (the repository is public).

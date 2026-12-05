@@ -1,6 +1,6 @@
 # Photo Dater
 
-A Linux and Mac app that adds the "date taken" to photos, using the year or date in their filenames.
+A Linux, Mac and Windows app that adds the "date taken" to photos, using the year or date in their filenames.
 Photos that already have a date are left alone, unless you choose to redo them.
 
 ![](photo-dater.png)
@@ -78,6 +78,34 @@ The share then appears under `/Volumes`, and in Photo Dater's **Choose…** dial
 On a Mac with Python from python.org, run `mac/build-mac.sh`. It writes `mac/dist/Photo Dater.app` and a
 `.dmg`. You normally don't need to: GitHub builds it automatically (see below).
 
+## Install on Windows
+
+1. Download `PhotoDater-<version>-windows-setup.exe` from the repository's **Releases** page (or from the
+   latest **Actions** run). It works on 64-bit Windows 10 and 11.
+2. Run it. It installs Photo Dater for you only (in `%LOCALAPPDATA%\Programs\Photo Dater`), so it doesn't ask
+   for an administrator password, and adds **Photo Dater** to the Start menu.
+3. **The first time only:** Windows may say it "protected your PC", because the setup program isn't signed
+   by a known publisher. Click **More info**, then **Run anyway**.
+
+Everything is included. ExifTool is built into the app, so you don't need to install it or Python.
+To remove Photo Dater, use **Settings → Apps → Installed apps**. Your photos aren't touched.
+
+**Your NAS on Windows:** open the share in File Explorer first (type `\\nas-name\photos` in the address bar),
+or map it to a drive letter. It then shows up in Photo Dater's **Choose…** dialog under *Network* or
+*This PC*.
+
+**Using it from a terminal (optional):** `photo-dater.exe`, next to the app, is the command line:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Photo Dater\photo-dater.exe" "D:\Old scans" --details
+```
+
+### Building the Windows app yourself
+
+On Windows, with Python from python.org, [Inno Setup 6](https://jrsoftware.org/isinfo.php) and Git Bash,
+run `windows/build-windows.sh`. It writes the app to `windows/dist/Photo Dater/` and the setup program to
+`windows/dist/`. You normally don't need to: GitHub builds it automatically (see below).
+
 ## Using the app
 
 1. Open **Photo Dater** from your applications menu, or run `photo-dater --gui /path/to/photos` to open it
@@ -121,6 +149,8 @@ top of the window: **"Photo Dater X is available"**, with **What's new** and **U
   the one GitHub publishes. Then it installs it:
   - **Linux:** the system asks for your password, then the new `.deb` is installed. Click **Restart now**
     to use it.
+  - **Windows:** Photo Dater closes, the new setup program installs over the old version without asking
+    anything, and Photo Dater opens again.
   - **Mac:** Photo Dater closes, replaces itself with the new version where it's installed (e.g.
     Applications), and opens again.
 - The check is a single request to GitHub. Nothing about your photos is sent. If you're offline, nothing
@@ -169,7 +199,7 @@ You need write permission on the share.
 many small steps, which is slow over a network. With **Work on local copies** ticked (off by default;
 `--local-copies` on the command line), Photo Dater instead:
 
-1. copies the photos to this computer, into a work folder in `/tmp`, in batches of up to 50 photos or
+1. copies the photos to this computer, into a work folder in the temp folder (`/tmp` on Linux), in batches of up to 50 photos or
    2 GB, so a big library never fills your disk,
 2. writes the dates into those copies,
 3. uploads each finished copy next to its original and swaps it into place in one step, so a photo on the
@@ -338,14 +368,18 @@ Every push to GitHub runs `.github/workflows/build.yml`:
   - checks it uses the ExifTool built into the app
   - runs the end-to-end tests against the built app
   - launches it, and drives the window through a full session with screenshots
+- **Windows:** builds the app with ExifTool built in, and its setup program, then:
+  - runs the end-to-end tests against the built app
+  - launches it, and drives the window through a full session with screenshots
+  - installs the setup program, lets the updater upgrade it to a fake newer version, then uninstalls it
 
-The `.deb`, `.dmg` and screenshots are saved with each run (open the repository's **Actions** tab).
+The `.deb`, `.dmg`, Windows setup program and screenshots are saved with each run (open the repository's **Actions** tab).
 
-**Releases are automatic.** When a build of `main` passes every check (commit authorship, Linux and Mac),
+**Releases are automatic.** When a build of `main` passes every check (commit authorship, Linux, Mac and Windows),
 it reads the version from `__version__` in `photo_dater.py`. If that version hasn't been released yet, it
 publishes a release on the **Releases** page, for example `v1.5.0`. The release has:
 
-- the Mac `.dmg` and Linux `.deb` attached,
+- the Mac `.dmg`, Windows setup program and Linux `.deb` attached,
 - install instructions, and
 - a list of the changes since the previous release, taken from the commit messages.
 
@@ -360,7 +394,7 @@ no release is made. Re-run the failed job from the **Actions** tab; the release 
 
 Changes to `main` go through pull requests. A pull request can be merged when:
 
-- the automatic checks pass (commit authorship, Linux and Mac builds and tests), and
+- the automatic checks pass (commit authorship, Linux, Mac and Windows builds and tests), and
 - a code owner (see `.github/CODEOWNERS`) has approved it.
 
 Dependabot opens pull requests to keep the build's dependencies up to date. To report a security problem,
@@ -376,8 +410,10 @@ Photo Dater is released under the MIT licence: see `LICENSE`.
 - `photo_dater_gui.py`: the app window.
 - `build-deb.sh`: builds the `.deb` package.
 - `mac/`: the Mac app build (`build-mac.sh`, PyInstaller spec and app entry point).
-- `tests/smoke_test.py`: end-to-end test of the command line, or of a built Mac app.
+- `windows/`: the Windows app build (`build-windows.sh`, PyInstaller spec and Inno Setup script for the
+  setup program).
+- `tests/smoke_test.py`: end-to-end test of the command line, or of a built Mac or Windows app.
 - `tests/gui_smoke.py`: drives the app window through a full session and takes screenshots.
 - `icons/`: the app icon as SVG and as PNGs from 16 to 512 px. The `.deb` installs them into the system
   icon theme, so Photo Dater has its icon in the applications menu, the dock and taskbar, and Alt-Tab.
-  If you edit the SVG, run `icons/make-icons.sh` to re-render the PNGs.
+  If you edit the SVG, run `icons/make-icons.sh` to re-render the PNGs and the Windows `.ico`.

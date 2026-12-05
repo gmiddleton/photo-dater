@@ -16,8 +16,8 @@ Lightroom, Windows etc. sort them correctly.
 
 Nothing is written until you confirm (or pass --apply).
 
-Requires: Python 3.8+ and ExifTool (https://exiftool.org). The macOS app has
-ExifTool built in.
+Requires: Python 3.8+ and ExifTool (https://exiftool.org). The macOS and Windows
+apps have ExifTool built in.
 """
 
 from __future__ import annotations
@@ -36,8 +36,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # Raise for every fix (1.4.2) or new feature (1.5.0) - see CLAUDE.md. Keep this line exactly
-# in this form: build-deb.sh, mac/PhotoDater.spec and mac/build-mac.sh read the number from it.
-__version__ = "1.8.0"
+# in this form: build-deb.sh, mac/ and windows/ read the number from it.
+__version__ = "1.9.0"
 try:  # the build scripts record which git commit a package was built from
     from _build_info import BUILD as __build__
 except ImportError:
@@ -47,6 +47,9 @@ except ImportError:
 def version_string() -> str:
     return __version__ + (f" (build {__build__})" if __build__ else "")
 IS_MAC = sys.platform == "darwin"
+IS_WINDOWS = sys.platform == "win32"
+# On Windows, keep ExifTool (a console program) from flashing up a black window for every call
+NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if IS_WINDOWS else {}
 
 PHOTO_EXTS = {
     ".jpg", ".jpeg", ".jpe", ".heic", ".heif", ".png", ".tif", ".tiff",
@@ -189,6 +192,25 @@ def _is_set(val) -> bool:
     return bool(val) and not val.startswith("0000")
 
 
+def run_exiftool(exiftool: list[str], args: list[str]) -> subprocess.CompletedProcess:
+    """Run ExifTool with these arguments and capture what it prints.
+
+    On Windows the arguments go in a UTF-8 argument file (-@) rather than on the command line, which is
+    limited to 32,767 characters (a batch of photos can need more) and can lose characters a filename may
+    have. With -charset filename=utf8, ExifTool reads the names in that file as UTF-8.
+    """
+    if not IS_WINDOWS:
+        return subprocess.run([*exiftool, *args], capture_output=True, text=True, encoding="utf-8")
+    fd, argfile = tempfile.mkstemp(prefix="photo-dater-args-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(args) + "\n")
+        return subprocess.run([*exiftool, "-charset", "filename=utf8", "-@", argfile], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", **NO_WINDOW)
+    finally:
+        os.remove(argfile)
+
+
 def read_metadata(files: list[Path], exiftool: str) -> dict[str, dict | None]:
     """Read the date tags of each file (one ExifTool call per 500 files).
 
@@ -198,9 +220,9 @@ def read_metadata(files: list[Path], exiftool: str) -> dict[str, dict | None]:
     result: dict[str, dict | None] = {}
     wanted = list(EXISTING_DATE_TAGS) + list(EXTRA_READ)
     for chunk in _chunks(files, 500):
-        cmd = [*exiftool, "-json", "-G0", "-q", "-q", "-charset", "filename=utf8", "-File:FileType"]
-        cmd += [f"-{t}" for t in wanted] + ["--"] + [str(f) for f in chunk]
-        out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+        args = ["-json", "-G0", "-q", "-q", "-charset", "filename=utf8", "-File:FileType"]
+        args += [f"-{t}" for t in wanted] + ["--"] + [str(f) for f in chunk]
+        out = run_exiftool(exiftool, args)
         try:
             rows = json.loads(out.stdout or "[]")
         except json.JSONDecodeError:
@@ -395,7 +417,7 @@ def write_dates(jobs: list[tuple[str, list[Change]]], exiftool: str, backup: boo
                 progress=None, local_copies: bool = False) -> tuple[int, list[tuple[str, str]]]:
     """Apply the changes. Files needing identical changes share one ExifTool call.
 
-    local_copies: copy each batch to a work folder on this computer (in /tmp), write the dates there,
+    local_copies: copy each batch to a work folder on this computer (the temp folder), write the dates there,
     then put the results back. Much faster for photos on a NAS, where ExifTool's many small reads and
     writes are slow over the network. Each original is replaced in one step (never half-written).
 
@@ -424,16 +446,16 @@ def write_dates(jobs: list[tuple[str, list[Change]]], exiftool: str, backup: boo
 
 def _run_exiftool(paths: list[str], args, exiftool: list[str], backup: bool) -> tuple[int, list[tuple[str, str]]]:
     """Run one ExifTool write over paths; if it fails, retry one by one so one bad file doesn't sink the rest."""
-    cmd = [*exiftool, "-q", "-m", "-charset", "filename=utf8", "-P", *args]
+    cmd = ["-q", "-m", "-charset", "filename=utf8", "-P", *args]
     if not backup:
         cmd.append("-overwrite_original")
     cmd.append("--")
-    res = subprocess.run(cmd + list(paths), capture_output=True, text=True, encoding="utf-8")
+    res = run_exiftool(exiftool, cmd + list(paths))
     if res.returncode == 0:
         return len(paths), []
     ok, errors = 0, []
     for p in paths:
-        r = subprocess.run(cmd + [p], capture_output=True, text=True, encoding="utf-8")
+        r = run_exiftool(exiftool, cmd + [p])
         if r.returncode == 0:
             ok += 1
         else:
@@ -459,7 +481,7 @@ def _size_chunks(paths: list[str], max_files: int = 50, max_bytes: int = 2 * 102
 
 
 def _remove_stale_work_folders(older_than_hours: float = 1.0) -> None:
-    """Tidy up work folders left in /tmp by a run that was killed (e.g. a power cut)."""
+    """Tidy up work folders left in the temp folder by a run that was killed (e.g. a power cut)."""
     import time
     for d in Path(tempfile.gettempdir()).glob("photo-dater-work-*"):
         try:
@@ -538,7 +560,7 @@ def find_exiftool(name: str = "exiftool") -> list[str] | None:
     """The command that runs ExifTool, as a list (e.g. ["exiftool"] or ["/usr/bin/perl", ".../exiftool"]).
 
     Looks, in order, for: an explicit path or $PHOTO_DATER_EXIFTOOL, the copy bundled inside the
-    macOS app, ExifTool on the PATH, then the usual Homebrew/MacPorts locations (an app started
+    macOS or Windows app, ExifTool on the PATH, then the usual Homebrew/MacPorts locations (an app started
     from Finder doesn't get the shell's PATH).
     """
     def runnable(path: Path) -> list[str] | None:
@@ -555,7 +577,7 @@ def find_exiftool(name: str = "exiftool") -> list[str] | None:
             if found:
                 return found
     bundle = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
-    bundled = runnable(bundle / "exiftool" / "exiftool")
+    bundled = runnable(bundle / "exiftool" / ("exiftool.exe" if IS_WINDOWS else "exiftool"))
     if bundled:
         return bundled
     if shutil.which("exiftool"):
@@ -569,6 +591,8 @@ def find_exiftool(name: str = "exiftool") -> list[str] | None:
 def install_exiftool_hint() -> str:
     if IS_MAC:
         return "Install it with 'brew install exiftool', or from https://exiftool.org"
+    if IS_WINDOWS:
+        return "Install it with 'winget install OliverBetz.ExifTool', or from https://exiftool.org"
     return "Install it with 'sudo apt install libimage-exiftool-perl'"
 
 
@@ -1066,7 +1090,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-backup", action="store_true",
                     help="don't keep ExifTool's 'name.jpg_original' backup copies")
     ap.add_argument("--local-copies", action="store_true",
-                    help="copy photos to this computer (in /tmp) to write the dates, then save them back; "
+                    help="copy photos to this computer (in the temp folder) to write the dates, then save them back; "
                          "faster for photos on a NAS")
     ap.add_argument("--set-file-time", action="store_true",
                     help="also set the file's modified time to the photo date")
@@ -1188,9 +1212,13 @@ def main(argv=None) -> int:
 def entry_point() -> int:
     """'photo-dater' command: no arguments (or --gui) opens the app, otherwise the command line."""
     args = [a for a in sys.argv[1:] if not a.startswith("-psn_")]  # macOS Finder adds -psn_... on old systems
+    if IS_WINDOWS:  # print ✓ and photo names whatever the console's code page (no console at all in the app)
+        for stream in (sys.stdout, sys.stderr):
+            if stream is not None and hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
     if args and args[0] == "--version":
         et = find_exiftool()
-        ver = subprocess.run([*et, "-ver"], capture_output=True, text=True).stdout.strip() if et else ""
+        ver = subprocess.run([*et, "-ver"], capture_output=True, text=True, **NO_WINDOW).stdout.strip() if et else ""
         print(f"photo-dater {version_string()}  (ExifTool {ver or 'not found'}" + (f": {' '.join(et)})" if et else ")"))
         return 0
     if not args or args[0] == "--gui":
@@ -1199,6 +1227,8 @@ def entry_point() -> int:
         except ImportError as e:  # tkinter missing
             print(f"Can't open the app window ({e}).\n"
                   + ("Install Tkinter ('brew install python-tk') or use the command line:\n" if IS_MAC else
+                     "Install Python from https://www.python.org (it includes Tkinter) or use the command line:\n"
+                     if IS_WINDOWS else
                      "Install Tkinter ('sudo apt install python3-tk') or use the command line:\n") +
                   "  photo-dater --help", file=sys.stderr)
             return 2
