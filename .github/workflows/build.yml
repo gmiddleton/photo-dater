@@ -104,12 +104,58 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: {name: dmg, path: mac/dist/*.dmg}
 
+  windows:
+    name: Windows (setup .exe)
+    runs-on: windows-2025
+    defaults:
+      run: {shell: bash}   # Git Bash, so the build script is the same kind as the Linux and Mac ones
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12"}   # python.org's build, which includes Tkinter
+      - name: Install Inno Setup (makes the setup program)
+        run: |
+          [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || choco install innosetup -y --no-progress
+      - name: Build the app and its setup program
+        run: windows/build-windows.sh
+      - name: End-to-end test of the built app (command line)
+        env:
+          TEST_EXIFTOOL: windows/build/exiftool/exiftool.exe
+        run: |
+          python tests/smoke_test.py "windows/dist/Photo Dater/photo-dater.exe"
+          python tests/smoke_test.py --local-copies "windows/dist/Photo Dater/photo-dater.exe"
+      - name: Launch the built app and check it stays open
+        run: |
+          "windows/dist/Photo Dater/Photo Dater.exe" &
+          sleep 15
+          tasklist //FI "IMAGENAME eq Photo Dater.exe" | grep -q "Photo Dater.exe"   # still running = it opened
+          taskkill //F //IM "Photo Dater.exe"
+      - name: End-to-end test (app window, from source)
+        env:
+          PHOTO_DATER_EXIFTOOL: windows/build/exiftool/exiftool.exe
+        run: |
+          python -m pip install -q pillow   # for the screenshots
+          python tests/gui_smoke.py screenshots-windows
+      - name: Updater test (installs the setup program, upgrades it to a fake newer version, uninstalls)
+        run: |
+          FAKE="$(cygpath -u "$RUNNER_TEMP")/fake-src"
+          mkdir -p "$FAKE" && git archive HEAD | tar -x -C "$FAKE"
+          sed -i 's/^__version__ = ".*"/__version__ = "99.0.0"/' "$FAKE/photo_dater.py"
+          "$FAKE/windows/build-windows.sh"
+          python tests/update_test.py --windows-setup windows/dist/PhotoDater-*-windows-setup.exe \
+            --windows-new "$FAKE/windows/dist/PhotoDater-99.0.0-windows-setup.exe"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: screenshots-windows, path: screenshots-windows/}
+      - uses: actions/upload-artifact@v7
+        with: {name: windows-setup, path: windows/dist/*-windows-setup.exe}
+
   release:
     # Every passing build of main publishes a release for the version in photo_dater.py,
     # unless that version is already released. Raise __version__ to get a new release.
     name: Publish release
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [authorship, linux, macos]
+    needs: [authorship, linux, macos, windows]
     runs-on: ubuntu-24.04
     concurrency: release   # never two releases at once
     steps:
@@ -119,6 +165,8 @@ jobs:
         with: {name: deb, path: out}
       - uses: actions/download-artifact@v8
         with: {name: dmg, path: out}
+      - uses: actions/download-artifact@v8
+        with: {name: windows-setup, path: out}
       - name: Publish the release (if this version isn't released yet)
         env:
           GH_TOKEN: ${{ github.token }}

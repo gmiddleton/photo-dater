@@ -3,6 +3,7 @@
 
     python3 tests/smoke_test.py                                   # tests photo_dater.py from source
     python3 tests/smoke_test.py "mac/dist/Photo Dater.app/Contents/MacOS/Photo Dater"   # tests the Mac app
+    python tests/smoke_test.py "windows/dist/Photo Dater/photo-dater.exe"               # tests the Windows app
 
 Needs ExifTool to set up and check the photos (set TEST_EXIFTOOL=/path/to/exiftool if it isn't
 installed; the app under test still finds its own). Exits non-zero on any failure.
@@ -16,6 +17,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # print ✓ and photo names on Windows consoles too
 sys.path.insert(0, str(ROOT))
 import photo_dater as core  # noqa: E402
 
@@ -56,7 +58,8 @@ def main() -> int:
     app = argv or [sys.executable, str(ROOT / "photo_dater.py")]
     if local:
         print("(writing in --local-copies mode)")
-    et = (["perl", os.environ["TEST_EXIFTOOL"]] if os.environ.get("TEST_EXIFTOOL")
+    test_et = os.environ.get("TEST_EXIFTOOL")
+    et = (([test_et] if test_et.lower().endswith(".exe") else ["perl", test_et]) if test_et
           else core.find_exiftool())
     env = {k: v for k, v in os.environ.items() if k != "PHOTO_DATER_EXIFTOOL"}  # app must find its own
     if not et:

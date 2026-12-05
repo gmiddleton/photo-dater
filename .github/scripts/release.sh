@@ -13,8 +13,9 @@ SHA="${GITHUB_SHA:-$(git rev-parse HEAD)}"
 VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' photo_dater.py)
 [ -n "$VERSION" ] || { echo "Couldn't read __version__ from photo_dater.py" >&2; exit 1; }
 TAG="v$VERSION"
-mapfile -t FILES < <(find "$DIR" -type f \( -name "*_${VERSION}_all.deb" -o -name "*-${VERSION}-mac.dmg" \) | sort)
-[ "${#FILES[@]}" -eq 2 ] || { echo "Expected the $VERSION .deb and .dmg in $DIR, found: ${FILES[*]:-nothing}" >&2; exit 1; }
+mapfile -t FILES < <(find "$DIR" -type f \( -name "*_${VERSION}_all.deb" -o -name "*-${VERSION}-mac.dmg" \
+                                            -o -name "*-${VERSION}-windows-setup.exe" \) | sort)
+[ "${#FILES[@]}" -eq 3 ] || { echo "Expected the $VERSION .deb, .dmg and Windows setup .exe in $DIR, found: ${FILES[*]:-nothing}" >&2; exit 1; }
 
 if gh api "repos/$REPO/releases/tags/$TAG" >/dev/null 2>&1; then
   echo "Release $TAG already exists - nothing to publish. (Raise __version__ to publish a new release.)"
@@ -36,6 +37,7 @@ NOTES=$(mktemp)
   echo "## Downloads"
   echo
   echo "- **Mac** (Apple Silicon and Intel, macOS 11 or later): \`PhotoDater-$VERSION-mac.dmg\`"
+  echo "- **Windows** (10 and 11, 64-bit): \`PhotoDater-$VERSION-windows-setup.exe\`"
   echo "- **Debian / Ubuntu / Mint:** \`photo-dater_${VERSION}_all.deb\`"
   echo
   echo "## Installing"
@@ -43,6 +45,10 @@ NOTES=$(mktemp)
   echo "**Mac:** open the \`.dmg\` and drag **Photo Dater** to **Applications**. The first time you open it, macOS"
   echo "says it can't verify the app: click **Done**, then go to **System Settings → Privacy & Security** and"
   echo "click **Open Anyway**. ExifTool is built in."
+  echo
+  echo "**Windows:** run the setup program. It installs for you only, so it doesn't ask for an administrator"
+  echo "password. Windows may say it \"protected your PC\" because the program isn't from a known publisher:"
+  echo "click **More info**, then **Run anyway**. ExifTool is built in."
   echo
   echo "**Linux:** \`sudo apt install ./photo-dater_${VERSION}_all.deb\` (installs ExifTool and everything else it needs)."
   echo

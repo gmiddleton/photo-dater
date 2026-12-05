@@ -4,7 +4,7 @@
     python3 tests/gui_smoke.py OUTPUT_DIR
 
 Linux: run under a display (e.g. xvfb-run); screenshots need ImageMagick's `import`.
-macOS: screenshots use `screencapture`.
+macOS: screenshots use `screencapture`. Windows: screenshots need Pillow (pip install pillow).
 Opens sample photos, previews, re-dates the ones whose date doesn't match their name,
 types a date for one, excludes one, writes, checks the files, then undoes via the backups.
 """
@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # print ✓ and photo names on Windows consoles too
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 import photo_dater as core  # noqa: E402
@@ -43,6 +44,12 @@ def shot(root, name):
     path = OUT / f"{name}.png"
     if core.IS_MAC:
         subprocess.run(["screencapture", "-x", str(path)])
+    elif core.IS_WINDOWS:
+        try:
+            from PIL import ImageGrab
+            ImageGrab.grab().save(path)
+        except Exception as e:  # noqa: BLE001 - no Pillow, or no desktop to capture
+            log("screenshot failed:", e)
     else:
         subprocess.run(["import", "-window", "root", str(path)])
     log("screenshot:", path if path.exists() else "(not available)")
@@ -97,7 +104,7 @@ tmp = tempfile.mkdtemp()
 _rel = Path(tmp) / "latest.json"
 _rel.write_text(json.dumps({"tag_name": "v99.0.0", "html_url": "https://example.invalid/release", "assets": [
     {"name": n, "size": 1, "browser_download_url": "https://example.invalid/" + n}
-    for n in ("photo-dater_99.0.0_all.deb", "PhotoDater-99.0.0-mac.dmg")]}))
+    for n in ("photo-dater_99.0.0_all.deb", "PhotoDater-99.0.0-mac.dmg", "PhotoDater-99.0.0-windows-setup.exe")]}))
 os.environ["PHOTO_DATER_UPDATE_URL"] = _rel.resolve().as_uri()
 folder = Path(tmp) / "photos"
 et = core.find_exiftool()

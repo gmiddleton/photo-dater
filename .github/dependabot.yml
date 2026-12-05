@@ -6,6 +6,6 @@ updates:
     schedule: {interval: weekly}
     groups:
       github-actions: {patterns: ["*"]}
-  - package-ecosystem: pip              # PyInstaller, used to build the Mac app
+  - package-ecosystem: pip              # PyInstaller, used to build the Mac and Windows apps
     directory: /mac
     schedule: {interval: weekly}

@@ -26,7 +26,8 @@
         "required_status_checks": [
           { "context": "Commit authorship" },
           { "context": "Linux (.deb)" },
-          { "context": "macOS (.app / .dmg)" }
+          { "context": "macOS (.app / .dmg)" },
+          { "context": "Windows (setup .exe)" }
         ]
       }
     }

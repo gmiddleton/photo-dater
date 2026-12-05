@@ -7,6 +7,9 @@ this computer, checks its SHA-256 fingerprint against the one GitHub publishes, 
 - Linux (installed from the .deb): `apt-get install` of the new .deb, with the system's password prompt
   (pkexec). Then Photo Dater can restart into the new version.
 - macOS (the .app): the new app replaces the installed one once Photo Dater has quit, then reopens.
+- Windows (installed with the setup program): the new setup program runs silently once Photo Dater has
+  quit, installs over the old version and reopens it. It installs for this user only, so it needs no
+  administrator password.
 
 Set PHOTO_DATER_UPDATE_URL to point the check at another releases URL (used by the tests).
 """
@@ -28,6 +31,7 @@ from pathlib import Path
 REPO = "gmiddleton/photo-dater"
 LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 IS_MAC = sys.platform == "darwin"
+IS_WINDOWS = sys.platform == "win32"
 LINUX_INSTALL_DIR = Path("/usr/lib/photo-dater")
 
 
@@ -47,9 +51,12 @@ def parse_version(v: str) -> tuple[int, ...]:
 
 
 def how_installed() -> str:
-    """'deb' (Linux package), 'mac-app' (the macOS app bundle) or 'source' (running from a copy of the code)."""
+    """'deb' (Linux package), 'mac-app' (the macOS app bundle), 'windows-app' (installed by the Windows
+    setup program) or 'source' (running from a copy of the code)."""
     if IS_MAC and getattr(sys, "frozen", False):
         return "mac-app"
+    if IS_WINDOWS and getattr(sys, "frozen", False):
+        return "windows-app"
     here = Path(__file__).resolve().parent
     if sys.platform.startswith("linux") and here == LINUX_INSTALL_DIR:
         return "deb"
@@ -61,7 +68,12 @@ def can_install() -> bool:
     kind = how_installed()
     if kind == "deb":
         return bool(shutil.which("apt-get")) and (os.geteuid() == 0 or bool(shutil.which("pkexec")))
-    return kind == "mac-app"
+    return kind in ("mac-app", "windows-app")
+
+
+def asset_suffix() -> str:
+    """How this computer's installer is named in a release: PhotoDater-1.9.0-mac.dmg and so on."""
+    return "-mac.dmg" if IS_MAC else "-windows-setup.exe" if IS_WINDOWS else "_all.deb"
 
 
 def check(current: str, timeout: float = 6.0) -> Update | None:
@@ -74,7 +86,7 @@ def check(current: str, timeout: float = 6.0) -> Update | None:
     latest = rel.get("tag_name", "")
     if rel.get("draft") or rel.get("prerelease") or parse_version(latest) <= parse_version(current):
         return None
-    want = "-mac.dmg" if IS_MAC else "_all.deb"
+    want = asset_suffix()
     for a in rel.get("assets", []):
         if a.get("name", "").endswith(want):
             digest = a.get("digest") or ""
@@ -164,6 +176,20 @@ mv "{target_app}" "$old" && mv "{staged}" "{target_app}" && rm -rf "$old" || {{ 
 '''
     subprocess.Popen(["/bin/sh", "-c", script], start_new_session=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def run_windows_installer(setup: Path, wait_pid: int | None, relaunch: bool = True) -> subprocess.Popen:
+    """Run the downloaded Windows setup program silently once wait_pid has exited. It installs over the
+    installed version (in the same folder) and, with relaunch, opens Photo Dater again afterwards.
+    Runs from a hidden PowerShell so it can finish after Photo Dater quits; returns that process."""
+    def quote(text) -> str:
+        return "'" + str(text).replace("'", "''") + "'"
+    options = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", *(["/relaunch=1"] if relaunch else [])]
+    script = (f"Wait-Process -Id {int(wait_pid)} -ErrorAction SilentlyContinue; " if wait_pid else "") + \
+        f"Start-Process -Wait -FilePath {quote(setup)} -ArgumentList {quote(' '.join(options))}"
+    flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+    return subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                            creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def restart_command() -> list[str]:

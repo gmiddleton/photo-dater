@@ -18,8 +18,11 @@ import updater
 
 APP_NAME = "Photo Dater"
 IS_MAC = core.IS_MAC
+IS_WINDOWS = core.IS_WINDOWS
 if IS_MAC:
     SETTINGS = Path.home() / "Library" / "Application Support" / "Photo Dater" / "settings.json"
+elif IS_WINDOWS:
+    SETTINGS = Path(os.environ.get("APPDATA", Path.home())) / "Photo Dater" / "settings.json"
 else:
     SETTINGS = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "photo-dater" / "settings.json"
 BASE = 13 if IS_MAC else 10   # macOS fonts are measured differently; keep text a comfortable size
@@ -81,7 +84,7 @@ def save_settings(data: dict) -> None:
 def ask_folder(parent: tk.Tk, initial: str) -> str:
     """Use the desktop's own folder picker (shows network/NAS locations) when available."""
     start = initial if initial and Path(initial).is_dir() else str(Path.home())
-    if IS_MAC:  # the native macOS chooser; NAS shares appear under Locations / /Volumes
+    if IS_MAC or IS_WINDOWS:  # the native chooser; NAS shares appear under Locations / Network
         return filedialog.askdirectory(parent=parent, initialdir=start, title="Choose your photos folder") or ""
     if shutil.which("zenity"):
         r = subprocess.run(["zenity", "--file-selection", "--directory",
@@ -205,6 +208,13 @@ class SetDateDialog(tk.Toplevel):
 
 
 def open_in_file_manager(path: Path) -> None:
+    """Open a folder, file or web address with the computer's own app for it."""
+    if IS_WINDOWS:
+        try:
+            os.startfile(str(path))  # noqa: S606 - Explorer, the default photo viewer or browser
+        except OSError:
+            pass
+        return
     opener = "open" if IS_MAC else "xdg-open"
     if shutil.which(opener):
         subprocess.Popen([opener, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -823,10 +833,8 @@ class App:
 
     def open_photo(self, event):
         item = self.tree.identify_row(event.y) if event else (self.tree.selection() or [None])[0]
-        opener = "open" if IS_MAC else "xdg-open"   # Preview on macOS, the default viewer on Linux
-        if item and shutil.which(opener):
-            subprocess.Popen([opener, self.rows[int(item)]["file"]],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if item:   # Preview on macOS, the default viewer on Linux and Windows
+            open_in_file_manager(Path(self.rows[int(item)]["file"]))
 
     def choose(self):
         path = ask_folder(self.root, self.folder.get())
@@ -991,8 +999,7 @@ class App:
         self.bar.start(15)
 
         def work():
-            r = subprocess.run([*self.exiftool, "-q", "-q", *args, "-r", str(folder)],
-                               capture_output=True, text=True)
+            r = core.run_exiftool(self.exiftool, ["-q", "-q", *args, "-r", str(folder)])
             self.events.put(("backups", r.returncode, done_msg, (r.stderr or "").strip()))
         threading.Thread(target=work, daemon=True).start()
 
@@ -1102,6 +1109,11 @@ class App:
                     updater.swap_mac(staged, target, os.getpid())
                     self.close(force=True)
                     return
+                elif kind == "update-windows-ready":
+                    self.show_banner(f"Restarting into Photo Dater {self.update_info.version}...", buttons=False)
+                    updater.run_windows_installer(ev[1], os.getpid())
+                    self.close(force=True)
+                    return
                 elif kind == "update-failed":
                     self.set_busy(False)
                     self.show_banner(f"The update didn't work: {ev[1]}", update_label="Download it yourself",
@@ -1172,6 +1184,8 @@ class App:
                     self.events.put(("update-status", f"Installing Photo Dater {u.version}..."))
                     updater.install_deb(path)
                     self.events.put(("update-installed",))
+                elif updater.how_installed() == "windows-app":
+                    self.events.put(("update-windows-ready", path))
                 else:
                     target = updater.current_app_bundle()
                     if not target:

@@ -6,6 +6,9 @@
                                                       #   (NEW.deb must have a higher version; Linux, as root)
     python3 tests/update_test.py --mac-app APP --dmg NEW.dmg
                                                       # also: swap NEW.dmg's app in over a copy of APP (macOS)
+    python tests/update_test.py --windows-setup OLD.exe --windows-new NEW.exe
+                                                      # also: install OLD.exe, upgrade it to NEW.exe with the
+                                                      #   updater, then uninstall it (Windows)
 
 A fake "latest release" is written to a temporary file and the updater is pointed at it with
 PHOTO_DATER_UPDATE_URL. Exits non-zero on any failure.
@@ -22,6 +25,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # print ✓ and photo names on Windows consoles too
 failures = []
 
 
@@ -50,9 +54,9 @@ def basics(updater, tmp: Path):
           updater.parse_version("v1.10.0") > updater.parse_version("1.9.9"))
     payload = tmp / "payload.bin"
     payload.write_bytes(os.urandom(200_000))
-    name = "PhotoDater-99.0.0-mac.dmg" if updater.IS_MAC else "photo-dater_99.0.0_all.deb"
-    other = "photo-dater_99.0.0_all.deb" if updater.IS_MAC else "PhotoDater-99.0.0-mac.dmg"
-    os.environ["PHOTO_DATER_UPDATE_URL"] = fake_release(tmp, "99.0.0", {name: payload, other: payload})
+    names = {"PhotoDater-99.0.0-mac.dmg", "photo-dater_99.0.0_all.deb", "PhotoDater-99.0.0-windows-setup.exe"}
+    name = next(n for n in names if n.endswith(updater.asset_suffix()))
+    os.environ["PHOTO_DATER_UPDATE_URL"] = fake_release(tmp, "99.0.0", {n: payload for n in sorted(names)})
     u = updater.check("1.7.0")
     check("a newer release is offered, with this computer's installer",
           bool(u) and u.version == "99.0.0" and u.asset_name == name and len(u.sha256) == 64)
@@ -116,21 +120,55 @@ def mac_swap(app: Path, dmg: Path, tmp: Path, updater):
     check("nothing left behind next to it", sorted(p.name for p in target.parent.iterdir()) == ["Photo Dater.app"])
 
 
+def windows_upgrade(old_setup: Path, new_setup: Path, tmp: Path, updater):
+    """Install old_setup in a folder of its own, let the updater upgrade it to new_setup, then uninstall."""
+    target = tmp / "Programs" / "PhotoDater"   # no space: simpler to pass as /DIR=
+    quiet = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+    subprocess.run([str(old_setup), *quiet, f"/DIR={target}"], check=True, timeout=300)
+    cli = target / "photo-dater.exe"
+
+    def version():
+        return subprocess.run([str(cli), "--version"], capture_output=True, text=True, timeout=60).stdout
+
+    old = version()
+    check(f"the setup program installed the app ({old.strip()})",
+          old.startswith("photo-dater ") and (target / "Photo Dater.exe").is_file())
+    new_version = new_setup.name.split("-")[1]
+    os.environ["PHOTO_DATER_UPDATE_URL"] = fake_release(tmp, new_version, {new_setup.name: new_setup})
+    u = updater.check(old.split()[1])
+    check("the newer setup program is offered", bool(u) and u.asset_name == new_setup.name)
+    proc = updater.run_windows_installer(updater.download(u), wait_pid=None, relaunch=False)
+    proc.wait(timeout=300)
+    check(f"the updater upgraded it in place ({version().strip()})", version().startswith(f"photo-dater {new_version}"))
+    check("only the new version's program files are there", len(list(target.glob("unins*.exe"))) == 1)
+    uninstaller = target / "unins000.exe"
+    subprocess.run([str(uninstaller), *quiet], timeout=300)
+    for _ in range(120):   # the uninstaller hands over to a copy of itself and returns at once
+        if not (target / "Photo Dater.exe").exists():
+            break
+        time.sleep(0.5)
+    check("the uninstaller removed it", not (target / "Photo Dater.exe").exists() and not cli.exists())
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--deb", type=Path, help="newer .deb to upgrade the installed package to (needs root)")
     ap.add_argument("--mac-app", type=Path, help="built Photo Dater.app to install a copy of")
     ap.add_argument("--dmg", type=Path, help=".dmg whose app should replace that copy")
+    ap.add_argument("--windows-setup", type=Path, help="Windows setup program to install first")
+    ap.add_argument("--windows-new", type=Path, help="newer Windows setup program to upgrade to")
     args = ap.parse_args()
     sys.path.insert(0, str(ROOT))
     import updater
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
         tmp = Path(t)
         basics(updater, tmp)
         if args.deb:
             deb_upgrade(args.deb.resolve(), tmp)
         if args.mac_app and args.dmg:
             mac_swap(args.mac_app.resolve(), args.dmg.resolve(), tmp, updater)
+        if args.windows_setup and args.windows_new:
+            windows_upgrade(args.windows_setup.resolve(), args.windows_new.resolve(), tmp, updater)
     shutil.rmtree(Path(tempfile.gettempdir()) / "photo-dater-update-test", ignore_errors=True)
     print(f"\n{'ALL PASSED' if not failures else str(len(failures)) + ' FAILED'}")
     return 1 if failures else 0
