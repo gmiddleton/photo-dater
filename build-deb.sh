@@ -49,6 +49,11 @@ ICONS="$SRC/icons/hicolor"
 done
 install -Dm644 "$ICONS/48x48/apps/photo-dater.png" "$PKG/usr/share/pixmaps/photo-dater.png"  # older menus
 
+# Photo Dater's apt repository (see apt/), so "sudo apt upgrade" keeps it up to date. Both are conffiles:
+# "apt remove" keeps them (and the repository), "apt purge" deletes them.
+install -Dm644 "$SRC/apt/photo-dater.gpg"     "$PKG/etc/apt/keyrings/photo-dater.gpg"
+install -Dm644 "$SRC/apt/photo-dater.sources" "$PKG/etc/apt/sources.list.d/photo-dater.sources"
+
 install -Dm644 "$SRC/README.md" "$PKG/usr/share/doc/photo-dater/README.md"
 install -Dm644 /dev/stdin "$PKG/usr/share/doc/photo-dater/copyright" <<'EOF'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
@@ -136,6 +141,11 @@ Do not keep ExifTool's backup copies (name.jpg_original).
 Copy the photos to this computer (in /tmp) to write the dates, then save them back; faster for
 photos on a NAS.
 .TP
+.BI \-\-exclude " FOLDER"
+Leave out this folder and everything in it (repeat for more). A path, such as
+"Holidays/2019 edits", means that folder, relative to the photos folder; a plain name or
+pattern, such as Screenshots or "*edits*", means every folder with that name.
+.TP
 .B \-\-set\-file\-time
 Also set each file's modification time.
 .TP
@@ -180,6 +190,8 @@ Description: add the "date taken" to photos using the year in their filenames
  Photos that already have a date are never changed. Includes a desktop app
  with a preview before anything is written, and a command-line tool.
 EOF
+printf '%s\n' /etc/apt/keyrings/photo-dater.gpg /etc/apt/sources.list.d/photo-dater.sources \
+  | install -Dm644 /dev/stdin "$PKG/DEBIAN/conffiles"
 
 dpkg-deb --root-owner-group --build "$PKG" "$OUT/photo-dater_${VERSION}_all.deb" >/dev/null
 echo "Built $OUT/photo-dater_${VERSION}_all.deb"

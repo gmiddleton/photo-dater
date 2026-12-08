@@ -44,6 +44,8 @@ jobs:
           sed -i 's/^__version__ = ".*"/__version__ = "99.0.0"/' "$RUNNER_TEMP/fake-src/photo_dater.py"
           "$RUNNER_TEMP/fake-src/build-deb.sh" "" "$RUNNER_TEMP/fake"
           sudo python3 tests/update_test.py --deb "$RUNNER_TEMP/fake/photo-dater_99.0.0_all.deb"
+      - name: apt repository test (adds the repository, apt-get install, remove, purge)
+        run: sudo tests/apt_repo_test.sh dist/photo-dater_*_all.deb
       - uses: actions/upload-artifact@v7
         with:
           name: photo-dater-linux
@@ -170,4 +172,5 @@ jobs:
       - name: Publish the release (if this version isn't released yet)
         env:
           GH_TOKEN: ${{ github.token }}
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}   # signs the apt repository (see apt/)
         run: .github/scripts/release.sh out

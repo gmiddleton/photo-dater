@@ -1,0 +1,6 @@
+# Photo Dater's apt repository, so "sudo apt upgrade" keeps Photo Dater up to date.
+# https://github.com/gmiddleton/photo-dater - remove this file to stop getting updates this way.
+Types: deb
+URIs: https://github.com/gmiddleton/photo-dater/releases/latest/download
+Suites: ./
+Signed-By: /etc/apt/keyrings/photo-dater.gpg

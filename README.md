@@ -7,7 +7,36 @@ Photos that already have a date are left alone, unless you choose to redo them.
 
 ## Install (Debian, Ubuntu, Mint and other Debian-based systems)
 
-There are two ways to get the `.deb` package. Install it the same way afterwards.
+### With apt-get (recommended)
+
+Photo Dater has its own apt repository, so you can install it with `apt-get` and `sudo apt upgrade` keeps it
+up to date along with everything else. Add the repository once (its signing key, then where it is):
+
+```bash
+sudo curl -fsSLo /etc/apt/keyrings/photo-dater.gpg --create-dirs https://github.com/gmiddleton/photo-dater/releases/latest/download/photo-dater.gpg
+```
+
+```bash
+sudo curl -fsSLo /etc/apt/sources.list.d/photo-dater.sources https://github.com/gmiddleton/photo-dater/releases/latest/download/photo-dater.sources
+```
+
+Then install it:
+
+```bash
+sudo apt-get update && sudo apt-get install photo-dater
+```
+
+apt also installs what the app needs (ExifTool, Python Tkinter and the zenity folder picker). Afterwards
+**Photo Dater** is in your applications menu, and the `photo-dater` command works in a terminal
+(`man photo-dater` for help).
+
+The repository is the latest release on GitHub: each release carries the package index next to the `.deb`,
+signed with the repository's key, and apt checks that signature before installing anything.
+
+### From the .deb file
+
+There are two ways to get the `.deb` package. Install it the same way afterwards. Installing the `.deb`
+also adds the apt repository above (from version 1.11.0), so `sudo apt upgrade` keeps it up to date from then on.
 
 **Option A: download it.** Get `photo-dater_<version>_all.deb` from the repository's **Releases** page,
 then skip to step 2 below, running it in the folder you downloaded the file to.
@@ -37,7 +66,9 @@ Use `apt` rather than `dpkg -i`: apt automatically installs what the app needs (
 and the zenity folder picker). Afterwards **Photo Dater** is in your applications menu, and the
 `photo-dater` command works in a terminal (`man photo-dater` for help).
 
-To remove it, run `sudo apt remove photo-dater`. Your photos aren't touched.
+To remove it, run `sudo apt remove photo-dater`. Your photos aren't touched. The apt repository stays set
+up, so you can reinstall it with `sudo apt-get install photo-dater`; to remove the repository as well, use
+`sudo apt purge photo-dater`.
 
 ### Rebuilding the package
 
@@ -380,7 +411,9 @@ terminal (for example, from cron), it previews only unless you add `--apply`.
 
 Every push to GitHub runs `.github/workflows/build.yml`:
 
-- **Linux:** runs the tests, builds the `.deb`, installs it and runs it.
+- **Linux:** runs the tests, builds the `.deb`, installs it and runs it, then tests the apt repository:
+  adds it, installs with `apt-get install photo-dater`, removes and purges it, and checks that a tampered
+  repository is refused.
 - **macOS:** builds `Photo Dater.app` as one app for Intel and Apple Silicon, then:
   - checks it uses the ExifTool built into the app
   - runs the end-to-end tests against the built app
@@ -397,6 +430,9 @@ it reads the version from `__version__` in `photo_dater.py`. If that version has
 publishes a release on the **Releases** page, for example `v1.5.0`. The release has:
 
 - the Mac `.dmg`, Windows setup program and Linux `.deb` attached,
+- the apt repository files (`Packages`, `Release`, `InRelease`, the public key and the source file),
+  signed with the key in the `APT_SIGNING_KEY` secret. A release is never published without them, so
+  `apt update` never breaks,
 - install instructions, and
 - a list of the changes since the previous release, taken from the commit messages.
 
@@ -426,6 +462,9 @@ Photo Dater is released under the MIT licence: see `LICENSE`.
 - `photo_dater.py`: the date logic and command line.
 - `photo_dater_gui.py`: the app window.
 - `build-deb.sh`: builds the `.deb` package.
+- `apt/`: the apt repository's public key and source file (the `.deb` installs both).
+  `.github/scripts/apt-repo.sh` makes the signed index for each release.
+- `tests/apt_repo_test.sh`: end-to-end test of the apt repository, with a local copy of it.
 - `mac/`: the Mac app build (`build-mac.sh`, PyInstaller spec and app entry point).
 - `windows/`: the Windows app build (`build-windows.sh`, PyInstaller spec and Inno Setup script for the
   setup program).
