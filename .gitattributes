@@ -1,3 +1,4 @@
 # Check out text files with LF line endings everywhere, Windows included: the build scripts
 # run in bash, which fails on Windows (CRLF) line endings.
 * text=auto eol=lf
+*.gpg binary
