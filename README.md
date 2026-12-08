@@ -120,6 +120,9 @@ run `windows/build-windows.sh`. It writes the app to `windows/dist/Photo Dater/`
      its current value and its new value. Tags that are already set, such as an edit date, show as kept.
      The panel also lists the file-time change and the backup, if those options are on.
    - **Double-click** a photo to open it.
+   - **Selecting several photos:** Shift-click, or Ctrl-click (⌘-click on a Mac) to add one at a time.
+     With the keyboard, hold **Shift** (or **Ctrl**) and use the **arrow keys**, **Page Up / Page Down**,
+     **Home** or **End** to extend the selection. **Delete** marks the selected photos **Don't change**.
 4. **Optional but recommended: click Test on copies.** Photo Dater copies **one photo of each file type**
    (for example one JPEG, one PNG and one HEIC) into a new test folder in your Pictures folder. If you're
    replacing existing dates, it also copies one of those per type. It then writes the new dates into
@@ -139,6 +142,19 @@ run `windows/build-windows.sh`. It writes the app to `windows/dist/Photo Dater/`
    - A spreadsheet (CSV) copy is saved next to it.
 
 **Save report…** saves the full list, with every change, as a spreadsheet (CSV).
+
+### Leaving folders out
+
+To skip whole folders, click **Change…** next to **Leave out folders** in the options. Photos in those
+folders, and in every folder inside them, aren't checked or changed.
+
+- **Add folder…** picks one folder from your photos folder, for example `Holidays/2019 edits`.
+- **Folder name** leaves out *every* folder with that name, wherever it is, for example `Screenshots`.
+  Case doesn't matter, and `*` matches anything: `*edits*` skips every folder whose name contains "edits".
+
+Click **Preview** again afterwards. The status line says how many folders were left out, and the report
+lists them. The list is remembered for next time. Hidden folders and NAS system folders (`@eaDir`,
+`#recycle`) are always skipped.
 
 ### Updates
 
@@ -351,6 +367,7 @@ Add `--details` to see every tag's current and new value for each file:
 | `--local-copies` | Work on copies in `/tmp`, then save them back. Faster for photos on a NAS. |
 | `--set-file-time` | Also set the file's modified date. |
 | `--include-videos` | Also process mp4 and mov files. |
+| `--exclude FOLDER` | Leave out a folder and everything in it. Repeat it for more. A path such as `"Holidays/2019 edits"` means that folder (relative to the photos folder); a plain name or pattern such as `Screenshots` or `"*edits*"` means every folder with that name. |
 | `--report FILE` | Where to save the CSV list. The default is `photo_dater_report.csv`. |
 | `--report-dir FOLDER` | Where to save the report after writing. The default is `~/Documents/Photo Dater reports`. |
 | `--keep-mismatched` | Leave photos alone even when their existing date doesn't match their name. By default those are corrected from the name. |

@@ -96,6 +96,10 @@ def main() -> int:
         check("--keep-mismatched leaves them alone", rc2 == 0 and "REPLACED" not in out2
               and "3 of them have a date that doesn't match" in out2)
         check("preview changes nothing", not tags("1998 Christmas.jpg").get("EXIF:DateTimeOriginal"))
+        rc3, out3 = run("--preview", "--use-folder-names", "--exclude", "1980S scans", "--exclude", "sub/1987")
+        check("--exclude leaves out a folder by name (any case) and one by path",
+              rc3 == 0 and "Left out 2 folders" in out3 and "3 photos will get a date" in out3
+              and "party.jpg" not in out3 and "tintype" not in out3)
 
         test_dir = Path(tmp) / "test copies"
         rc, out = run("--test", str(test_dir), "--redo-mismatched", "--use-folder-names")

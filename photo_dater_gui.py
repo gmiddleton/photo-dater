@@ -81,21 +81,21 @@ def save_settings(data: dict) -> None:
         pass
 
 
-def ask_folder(parent: tk.Tk, initial: str) -> str:
+def ask_folder(parent: tk.Tk, initial: str, title: str = "Choose your photos folder") -> str:
     """Use the desktop's own folder picker (shows network/NAS locations) when available."""
     start = initial if initial and Path(initial).is_dir() else str(Path.home())
     if IS_MAC or IS_WINDOWS:  # the native chooser; NAS shares appear under Locations / Network
-        return filedialog.askdirectory(parent=parent, initialdir=start, title="Choose your photos folder") or ""
+        return filedialog.askdirectory(parent=parent, initialdir=start, title=title) or ""
     if shutil.which("zenity"):
         r = subprocess.run(["zenity", "--file-selection", "--directory",
-                            "--title=Choose your photos folder", f"--filename={start}/"],
+                            f"--title={title}", f"--filename={start}/"],
                            capture_output=True, text=True)
         return r.stdout.strip() if r.returncode == 0 else ""
     if shutil.which("kdialog"):
         r = subprocess.run(["kdialog", "--getexistingdirectory", start,
-                            "--title", "Choose your photos folder"], capture_output=True, text=True)
+                            "--title", title], capture_output=True, text=True)
         return r.stdout.strip() if r.returncode == 0 else ""
-    return filedialog.askdirectory(parent=parent, initialdir=start, title="Choose your photos folder") or ""
+    return filedialog.askdirectory(parent=parent, initialdir=start, title=title) or ""
 
 
 def find_backups(folder: Path) -> list[Path]:
@@ -205,6 +205,94 @@ class SetDateDialog(tk.Toplevel):
         if self.value():
             self.result = self.value()
             self.destroy()
+
+
+class ExcludeDialog(tk.Toplevel):
+    """Edit the list of folders to leave out: folders picked from the photos folder, or names like Screenshots."""
+
+    def __init__(self, parent, exclude: list[str], photos_folder: str):
+        super().__init__(parent)
+        self.title("Leave out folders")
+        self.transient(parent)
+        self.result = None
+        self.photos = Path(photos_folder).expanduser() if photos_folder else None
+        self.items = list(exclude)
+        f = ttk.Frame(self, padding=16)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="Leave out these folders", font=("TkDefaultFont", BASE + 2, "bold")).pack(anchor="w")
+        ttk.Label(f, wraplength=520, justify="left", foreground="#555", text=(
+            "Photos in these folders, and in the folders inside them, aren't checked or changed. "
+            "Add a folder from your photos folder, or type a folder name to leave out every folder with "
+            "that name (for example Screenshots, or *edits* for any name containing “edits”).")
+                  ).pack(anchor="w", pady=(2, 10))
+        mid = ttk.Frame(f)
+        mid.pack(fill="both", expand=True)
+        self.box = tk.Listbox(mid, height=8, width=60, selectmode="extended", activestyle="none",
+                              font=("TkDefaultFont", BASE))
+        self.box.pack(side="left", fill="both", expand=True)
+        side = ttk.Frame(mid)
+        side.pack(side="left", fill="y", padx=(8, 0))
+        ttk.Button(side, text="Add folder…", command=self.add_folder).pack(fill="x")
+        self.remove_btn = ttk.Button(side, text="Remove", command=self.remove)
+        self.remove_btn.pack(fill="x", pady=(6, 0))
+        row = ttk.Frame(f)
+        row.pack(fill="x", pady=(10, 0))
+        ttk.Label(row, text="Folder name:").pack(side="left")
+        self.name = tk.StringVar()
+        ent = ttk.Entry(row, textvariable=self.name)
+        ent.pack(side="left", fill="x", expand=True, padx=8)
+        ent.bind("<Return>", lambda e: (self.add_name(), "break")[1])
+        ttk.Button(row, text="Add name", command=self.add_name).pack(side="left")
+        b = ttk.Frame(f)
+        b.pack(fill="x", pady=(14, 0))
+        ttk.Button(b, text="Cancel", command=self.destroy).pack(side="right")
+        ttk.Button(b, text="OK", style="Primary.TButton", command=self.ok).pack(side="right", padx=8)
+        self.box.bind("<<ListboxSelect>>", lambda e: self.refresh())
+        self.box.bind("<Delete>", lambda e: self.remove())
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.refresh()
+        self.update_idletasks()
+        x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_reqwidth()) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_reqheight()) // 3
+        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+        self.wait_visibility()
+        self.grab_set()
+        ent.focus_set()
+
+    def refresh(self):
+        self.box.delete(0, "end")
+        for e in self.items:
+            self.box.insert("end", core.describe_exclusion(e, self.photos))
+        self.remove_btn.config(state="normal" if self.box.curselection() else "disabled")
+
+    def add(self, entry: str):
+        entry = entry.strip()
+        if entry and entry not in self.items:
+            self.items.append(entry)
+        self.refresh()
+
+    def add_folder(self):
+        start = str(self.photos) if self.photos and self.photos.is_dir() else ""
+        path = ask_folder(self, start, "Choose a folder to leave out")
+        if path:
+            self.add(os.path.normpath(path))
+
+    def add_name(self):
+        name = self.name.get().strip().strip("/\\")
+        if name:
+            self.add(name)
+            self.name.set("")
+
+    def remove(self):
+        for i in sorted(self.box.curselection(), reverse=True):
+            del self.items[i]
+        self.refresh()
+
+    def ok(self):
+        if self.name.get().strip():   # typed a name but didn't click Add name
+            self.add_name()
+        self.result = self.items
+        self.destroy()
 
 
 def open_in_file_manager(path: Path) -> None:
@@ -406,13 +494,22 @@ class App:
                         text="Work on local copies (faster for photos on a NAS): copy to this computer, "
                              "write the dates, then save back").grid(row=4, column=0, columnspan=4,
                                                                      sticky="w", pady=(4, 0))
+        self.exclude: list[str] = [str(e) for e in s.get("exclude", []) if str(e).strip()]
+        ex = ttk.Frame(opt)
+        ex.grid(row=5, column=0, columnspan=4, sticky="we", pady=(4, 0))
+        ttk.Label(ex, text="Leave out folders:").pack(side="left")
+        self.exclude_label = ttk.Label(ex, text="", foreground="#555")
+        self.exclude_label.pack(side="left", padx=(8, 8))
+        ttk.Button(ex, text="Change…", command=self.edit_exclude).pack(side="left")
         ttk.Checkbutton(opt, variable=self.check_updates,
-                        text="Check for new versions when Photo Dater opens").grid(row=5, column=0, columnspan=4,
+                        text="Check for new versions when Photo Dater opens").grid(row=6, column=0, columnspan=4,
                                                                                     sticky="w", pady=(4, 0))
         for v in (self.use_folders, self.videos, self.month, self.day, self.folder, self.fix_mismatched):
             v.trace_add("write", lambda *a: self.refresh_buttons())
         for v in (self.backup, self.file_time):
             v.trace_add("write", lambda *a: self.show_details())
+        self.folder.trace_add("write", lambda *a: self.show_exclude())
+        self.show_exclude()
 
         # Main actions
         act = ttk.Frame(outer)
@@ -496,6 +593,19 @@ class App:
         self.tree.bind("<Command-a>" if IS_MAC else "<Control-a>",
                        lambda e: (self.tree.selection_set(self.tree.get_children()), "break")[1])
         self.tree.bind("<Delete>", lambda e: self.exclude_selected())
+        self.tree.bind("<BackSpace>", lambda e: self.exclude_selected())
+        # Keyboard selection: arrows / Page Up / Page Down / Home / End move; with Shift or Ctrl held they
+        # extend the selection, like Shift-click. (Tk's own keys only move one row, and Page Up/Down only scroll.)
+        self.sel_anchor = self.sel_cursor = ""
+        for key, step in (("Up", -1), ("Down", 1), ("Prior", "-page"), ("Next", "page"),
+                          ("Home", "home"), ("End", "end")):
+            self.tree.bind(f"<{key}>", lambda e, s=step: self.key_select(s, False))
+            for mod in ("Shift", "Control"):
+                self.tree.bind(f"<{mod}-{key}>", lambda e, s=step: self.key_select(s, True))
+        self.tree.bind("<ButtonPress-1>", lambda e: self.click_select(e, False))
+        self.tree.bind("<Shift-ButtonPress-1>", lambda e: self.click_select(e, True))
+        self.tree.bind("<Command-ButtonPress-1>" if IS_MAC else "<Control-ButtonPress-1>",
+                       lambda e: self.click_select(e, False))
         self.menu = tk.Menu(root, tearoff=False)
         self.menu.add_command(label="Redo from name", command=self.redo_selected)
         self.menu.add_command(label="Set date…", command=self.set_date_selected)
@@ -550,11 +660,29 @@ class App:
         core.dt.date(2001, month, day)  # raises ValueError for e.g. 31 February
         return core.Options(use_folder_names=self.use_folders.get(), default_month=month,
                             default_day=day, include_videos=self.videos.get(),
-                            redo="mismatched" if self.fix_mismatched.get() else "none")
+                            redo="mismatched" if self.fix_mismatched.get() else "none",
+                            exclude=tuple(self.exclude))
 
     def settings_key(self):
         return (self.folder.get().strip(), self.use_folders.get(), self.videos.get(),
-                self.month.get(), self.day.get(), self.fix_mismatched.get())
+                self.month.get(), self.day.get(), self.fix_mismatched.get(), tuple(self.exclude))
+
+    def show_exclude(self):
+        root = Path(self.folder.get().strip()).expanduser() if self.folder.get().strip() else None
+        shown = [core.describe_exclusion(e, root) for e in self.exclude]
+        text = ", ".join(shown) if shown else "none"
+        self.exclude_label.config(text=text if len(text) <= 70 else text[:67].rstrip(", ") + "…")
+
+    def edit_exclude(self):
+        if self.busy:
+            return
+        d = ExcludeDialog(self.root, self.exclude, self.folder.get().strip())
+        self.root.wait_window(d)
+        if d.result is not None and d.result != self.exclude:
+            self.exclude = d.result
+            self.save_settings()
+            self.show_exclude()
+            self.refresh_buttons()
 
     def counts(self) -> dict:
         return core.count(self.rows)
@@ -589,6 +717,59 @@ class App:
                      f"{c['already dated']} left as they are" if c["already dated"] else "",
                      f"{c['skipped']} can't be dated" if c["skipped"] else ""]
         self.summary.config(text="  ·  ".join(p for p in parts if p))
+
+    def click_select(self, event, extend: bool):
+        """A click sets where Shift/Ctrl+arrows carry on from. Shift-click selects from the last plain click
+        (or arrow-key move) to here, the same way Shift+arrows do."""
+        item = self.tree.identify_row(event.y)
+        if not item:
+            return None
+        if not extend:
+            self.sel_anchor = self.sel_cursor = item
+            return None
+        items = self.tree.get_children()
+        anchor = self.sel_anchor if self.sel_anchor in items else (self.tree.focus() or item)
+        if anchor not in items:
+            anchor = item
+        a, b = sorted((items.index(anchor), items.index(item)))
+        self.sel_anchor, self.sel_cursor = anchor, item
+        self.tree.selection_set(items[a:b + 1])
+        self.tree.focus(item)
+        self.tree.focus_set()
+        return "break"
+
+    def key_select(self, step, extend: bool):
+        items = self.tree.get_children()
+        if not items:
+            return "break"
+        cur = self.sel_cursor if self.sel_cursor in items else (self.tree.focus() or "")
+        if cur not in items:
+            cur = (self.tree.selection() or items[:1])[0]
+        i = items.index(cur)
+        if step in ("page", "-page"):
+            row_h = int(ttk.Style(self.root).lookup("Treeview", "rowheight") or 24)
+            page = max(1, self.tree.winfo_height() // row_h - 2)
+            j = i + (page if step == "page" else -page)
+        elif step == "home":
+            j = 0
+        elif step == "end":
+            j = len(items) - 1
+        else:
+            j = i + step
+        j = max(0, min(len(items) - 1, j))
+        new = items[j]
+        if extend:
+            anchor = self.sel_anchor if self.sel_anchor in items else cur
+            a, b = sorted((items.index(anchor), j))
+            self.sel_anchor = anchor
+            self.tree.selection_set(items[a:b + 1])
+        else:
+            self.sel_anchor = new
+            self.tree.selection_set(new)
+        self.sel_cursor = new
+        self.tree.focus(new)
+        self.tree.see(new)
+        return "break"
 
     def selected(self) -> list[dict]:
         return [self.rows[int(i)] for i in self.tree.selection()]
@@ -685,8 +866,9 @@ class App:
         sel = self.selected()
         if not sel:
             msg = ("Select a photo in the list to see exactly what will change in it.\n\n"
-                   f"Tip: {CMD}-click or Shift-click to pick several photos, "
-                   f"{'Control-click' if IS_MAC else 'right-click'} for options." if self.rows else
+                   f"Tip: {CMD}-click or Shift-click to pick several photos, or hold Shift (or Ctrl) and use the "
+                   "arrow keys, Page Up / Page Down, Home or End. Press Delete for “Don't change”, "
+                   f"{'Control-click' if IS_MAC else 'right-click'} for more options." if self.rows else
                    "Choose a folder and click Preview. Nothing is changed until you click Write changes.")
             self.set_details([(msg, "text")])
             return
@@ -869,9 +1051,10 @@ class App:
 
         def work():
             try:
-                rows, _ = core.plan(folder, opts, self.exiftool,
+                skipped: list = []
+                rows, _ = core.plan(folder, opts, self.exiftool, skipped_folders=skipped,
                                     progress=lambda st, d, t: self.events.put(("progress", st, d, t)))
-                self.events.put(("planned", rows, key))
+                self.events.put(("planned", rows, key, len(skipped)))
             except Exception as e:  # noqa: BLE001 - show any failure to the user
                 self.events.put(("error", f"Couldn't scan the folder:\n\n{e}"))
         threading.Thread(target=work, daemon=True).start()
@@ -1020,7 +1203,7 @@ class App:
                         self.bar.start(15)
                         self.status.config(text=stage)
                 elif kind == "planned":
-                    _, rows, key = ev
+                    _, rows, key, n_left_out = ev
                     for r in rows:
                         r["_auto"] = {"action": r["action"], "note": r["note"],
                                       "found": r["_found"], "from": r["from"]}
@@ -1033,11 +1216,13 @@ class App:
                     self.set_busy(False)
                     self.fill_table()
                     c = self.counts()
+                    left_out = (f" ({plural(n_left_out, 'folder')} left out.)" if n_left_out else "")
                     if not self.rows:
-                        self.status.config(text="No photos found in that folder.")
+                        self.status.config(text="No photos found in that folder." + left_out)
                     else:
-                        self.status.config(text="PREVIEW - nothing changed yet. Tip: “Test on copies” tries one "
-                                                "photo of each type first, without touching your photos.")
+                        self.status.config(text="PREVIEW - nothing changed yet." + left_out + " Tip: “Test on "
+                                                "copies” tries one photo of each type first, without touching "
+                                                "your photos.")
                     if self.rows and not c["will write"] and not c["skipped"] and c["already dated"]:
                         self.filter.set("Already dated")
                         self.change_view()
@@ -1062,6 +1247,7 @@ class App:
                                 "Year-only date": f"{self.day.get()} {self.month.get()}",
                                 "Redo existing dates": core.REDO_LABELS["chosen"] if any(
                                     r["action"] == "redone" for r in self.rows) else "no",
+                                "Folders left out": ", ".join(self.exclude) or "none",
                                 "Worked on local copies": "yes" if self.local_copies.get() else "no"})
                     except OSError as e:
                         self.status.config(text=f"Done, but the report couldn't be saved: {e}")
@@ -1205,7 +1391,7 @@ class App:
                        "backup": self.backup.get(), "file_time": self.file_time.get(),
                        "videos": self.videos.get(), "month": self.month.get(), "day": self.day.get(),
                        "fix_mismatched": self.fix_mismatched.get(), "check_updates": self.check_updates.get(),
-                       "local_copies": self.local_copies.get(),
+                       "local_copies": self.local_copies.get(), "exclude": self.exclude,
                        "geometry": self.root.geometry()})
 
     def close(self, force: bool = False):

@@ -7,6 +7,7 @@ Linux: run under a display (e.g. xvfb-run); screenshots need ImageMagick's `impo
 macOS: screenshots use `screencapture`. Windows: screenshots need Pillow (pip install pillow).
 Opens sample photos, previews, re-dates the ones whose date doesn't match their name,
 types a date for one, excludes one, writes, checks the files, then undoes via the backups.
+Also checks selecting with the keyboard, and leaving folders out.
 """
 import json
 import os
@@ -98,7 +99,24 @@ class CapturedFinished(g.FinishedDialog):
 
 g.FinishedDialog = CapturedFinished
 
+
+class AutoExcludeDialog(g.ExcludeDialog):
+    """Leaves out one folder by name and one by path, as if typed in."""
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.after(400, self._fill)
+
+    def _fill(self):
+        self.name.set("1980S SCANS")   # a name matches whatever its case
+        self.add_name()
+        self.name.set("sub/1987")      # a path inside the photos folder
+        self.after(400, lambda: (shot(self.master, "5-leave-out-folders"), self.ok()))
+
+
+g.ExcludeDialog = AutoExcludeDialog
+
 tmp = tempfile.mkdtemp()
+g.SETTINGS = Path(tmp) / "settings.json"   # start from the default settings, and leave the real ones alone
 # A fake "latest release" that's newer than this version, so the update banner should appear
 # (and the test never contacts GitHub).
 _rel = Path(tmp) / "latest.json"
@@ -128,6 +146,7 @@ real_app = g.App
 
 def App(root):
     app = real_app(root)
+    app.exclude = []
     root.geometry(g.fit_to_screen(root, "1120x900+20+40"))
     app.use_folders.set(True)
     app.fix_mismatched.set(False)   # walk through choosing them by hand; the default is checked in smoke_test
@@ -139,8 +158,29 @@ def App(root):
     def wait(cond, then):
         root.after(150, lambda: then() if cond() else wait(cond, then))
 
+    def keys(*seq):
+        app.tree.focus_force()
+        root.update()
+        for k in seq:
+            app.tree.event_generate(k)
+        root.update()
+        return [app.rows[int(i)]["rel"] for i in app.tree.selection()]
+
     def step1():
         check("preview listed all photos", len(app.rows) == len(PHOTOS))
+        shown = app.tree.get_children()
+        names = [app.rows[int(i)]["rel"] for i in shown]
+        check("Home selects the first photo", keys("<Home>") == names[:1])
+        check("Shift+Down extends the selection", keys("<Shift-Down>", "<Shift-Down>") == names[:3])
+        check("Ctrl+Down extends it too", keys("<Control-Down>") == names[:4])
+        check("Shift+Up shrinks it again", keys("<Shift-Up>") == names[:3])
+        check("Down on its own selects just the next photo", keys("<Down>") == names[3:4])
+        page = keys("<Home>", "<Shift-Next>")
+        check("Shift+Page Down extends the selection by a page", len(page) > 1 and page == names[:len(page)])
+        check("Shift+End extends it to the last photo", keys("<Shift-End>") == names)
+        back = keys("<End>", "<Control-Prior>")
+        check("Ctrl+Page Up extends it back from the end", len(back) > 1 and back == names[-len(back):])
+        app.tree.selection_set(())
         app.filter.set("Already dated")
         app.change_view()
         root.update()
@@ -208,6 +248,19 @@ def App(root):
         check("undo restored the original date", tag("1998 scan.jpg", "EXIF:DateTimeOriginal") == "2015:03:03 09:00:00")
         check("undo removed the backups", not list(folder.rglob("*_original")))
         app.overrides.clear()
+        app.edit_exclude()   # AutoExcludeDialog leaves out "1980s scans" and "sub/1987"
+        check("left-out folders are shown in the options", app.exclude == ["1980S SCANS", "sub/1987"]
+              and app.exclude_label.cget("text") == "1980S SCANS, sub/1987")
+        check("leaving folders out asks for a new preview", "Preview again" in app.summary.cget("text"))
+        app.preview()
+        wait(lambda: not app.busy, step4)
+
+    def step4():
+        rels = [r["rel"] for r in app.rows]
+        check("photos in left-out folders aren't listed",
+              len(rels) == len(PHOTOS) - 2 and not any(r.startswith("sub") for r in rels))
+        check("status says how many folders were left out", "2 folders left out" in app.status.cget("text"))
+        shot(root, "6-folders-left-out")
         app.close()
 
     def step0():
