@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import fnmatch
 import json
 import os
 import re
@@ -37,7 +38,7 @@ from pathlib import Path
 
 # Raise for every fix (1.4.2) or new feature (1.5.0) - see CLAUDE.md. Keep this line exactly
 # in this form: build-deb.sh, mac/ and windows/ read the number from it.
-__version__ = "1.9.0"
+__version__ = "1.10.0"
 try:  # the build scripts record which git commit a package was built from
     from _build_info import BUILD as __build__
 except ImportError:
@@ -142,13 +143,69 @@ def parse_date(text: str, default_month: int, default_day: int) -> tuple[Found |
     return None, "no date in the name"
 
 
-def iter_files(root: Path, include_videos: bool):
+def _norm(path) -> str:
+    return os.path.normcase(os.path.normpath(os.path.abspath(os.path.expanduser(str(path)))))
+
+
+def is_folder_path(entry: str) -> bool:
+    """An exclusion is a folder path if it has a slash in it (or ~); otherwise it's a folder name/pattern."""
+    return "/" in entry or "\\" in entry or entry.startswith("~") or os.path.isabs(entry)
+
+
+def exclusion_rules(root: Path, exclude) -> tuple[list[str], set[str]]:
+    """Split the folders to leave out into (name patterns, normalised folder paths).
+
+    - A name or pattern ("Screenshots", "*edits*") skips every folder with that name, at any depth.
+      Case doesn't matter.
+    - A path ("Holidays/2019 prints", "/mnt/nas/photos/Scans") skips that one folder. A relative path is
+      taken from the photos folder (and, for paths typed in a terminal, from the current folder too).
+    Either way, everything inside a skipped folder is skipped too.
+    """
+    names, paths = [], set()
+    for e in exclude or ():
+        e = str(e).strip()
+        if not e:
+            continue
+        if is_folder_path(e):
+            p = Path(e).expanduser()
+            paths.add(_norm(p if p.is_absolute() else root / p))
+            if not p.is_absolute():
+                paths.add(_norm(p))
+        else:
+            names.append(e.lower())
+    return names, paths
+
+
+def describe_exclusion(entry: str, root: Path | None = None) -> str:
+    """How an exclusion is shown: a folder inside the photos folder relative to it, e.g. 'Holidays/2019'."""
+    if root and is_folder_path(entry) and Path(entry).is_absolute():
+        try:
+            rel = Path(entry).relative_to(root)
+            return str(rel) if str(rel) != "." else entry
+        except ValueError:
+            pass
+    return entry
+
+
+def iter_files(root: Path, include_videos: bool, exclude=(), skipped: list | None = None):
+    """Every photo under root (or root itself if it's a file), leaving out hidden/NAS system folders and
+    the folders in exclude (see exclusion_rules). The folders left out because of exclude are added to
+    skipped, if given."""
     exts = PHOTO_EXTS | (VIDEO_EXTS if include_videos else set())
     if root.is_file():
         yield root
         return
+    names, paths = exclusion_rules(root, exclude)
+
+    def excluded(dirpath: str, d: str) -> bool:
+        if any(fnmatch.fnmatchcase(d.lower(), n) for n in names) or (paths and _norm(Path(dirpath) / d) in paths):
+            if skipped is not None:
+                skipped.append(Path(dirpath) / d)
+            return True
+        return False
+
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith(SKIP_DIR_PREFIXES))
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(SKIP_DIR_PREFIXES) and not excluded(dirpath, d))
         for name in sorted(filenames):
             if name.startswith("."):
                 continue
@@ -554,6 +611,7 @@ class Options:
     default_time: dt.time = dt.time(12, 0, 0)
     include_videos: bool = False
     redo: str = "mismatched"   # which already-dated photos to re-date: "none", "mismatched" (default) or "all"
+    exclude: tuple = ()        # folders to leave out: names/patterns or paths (see exclusion_rules)
 
 
 def find_exiftool(name: str = "exiftool") -> list[str] | None:
@@ -622,8 +680,10 @@ def set_new_date(row: dict, found: Found | None, source: str) -> None:
     row["from"] = source if found else ""
 
 
-def plan(folder: Path, opts: Options, exiftool: str, progress=None):
+def plan(folder: Path, opts: Options, exiftool: str, progress=None, skipped_folders: list | None = None):
     """Work out what to do with every photo under folder. Changes nothing.
+
+    The folders left out because of opts.exclude are added to skipped_folders, if given.
 
     Returns (rows, counts). Each row's "action" is one of:
       will write    - no date yet; will get the date from its name
@@ -633,7 +693,7 @@ def plan(folder: Path, opts: Options, exiftool: str, progress=None):
     """
     if progress:
         progress("Finding photos ...", 0, 0)
-    files = list(iter_files(folder, opts.include_videos))
+    files = list(iter_files(folder, opts.include_videos, opts.exclude, skipped_folders))
     meta: dict[str, dict | None] = {}
     for i, chunk in enumerate(_chunks(files, 500)):
         if progress:
@@ -1057,6 +1117,8 @@ def main(argv=None) -> int:
                "  photo-dater /mnt/nas/photos --details          preview every tag change per file\n"
                "  photo-dater /mnt/nas/photos --redo-mismatched  also fix photos whose date doesn't match the name\n"
                "  photo-dater /mnt/nas/photos --preview          preview only, never asks or writes\n"
+               "  photo-dater /mnt/nas/photos --exclude Screenshots --exclude \"Holidays/2019 edits\"\n"
+               "                                                 leave those folders out\n"
                "  photo-dater --gui /mnt/nas/photos              open the desktop app on that folder\n"
                "  photo-dater                                    open the desktop app",
     )
@@ -1095,6 +1157,10 @@ def main(argv=None) -> int:
     ap.add_argument("--set-file-time", action="store_true",
                     help="also set the file's modified time to the photo date")
     ap.add_argument("--include-videos", action="store_true", help="also process mp4/mov files")
+    ap.add_argument("--exclude", action="append", default=[], metavar="FOLDER",
+                    help="leave out this folder and everything in it; repeat for more. A path (with a /) means "
+                         "that folder, relative to the photos folder; a plain name or pattern (e.g. 'Screenshots' "
+                         "or '*edits*') means every folder with that name")
     ap.add_argument("--report", type=Path, default=Path("photo_dater_report.csv"),
                     help="CSV report path (default photo_dater_report.csv)")
     ap.add_argument("--report-dir", metavar="FOLDER",
@@ -1114,7 +1180,8 @@ def main(argv=None) -> int:
         H, M, S = (int(x) for x in args.default_time.split(":"))
         opts = Options(args.use_folder_names, args.default_month, args.default_day, dt.time(H, M, S),
                        args.include_videos,
-                       "all" if args.redo_all else "none" if args.keep_mismatched else "mismatched")
+                       "all" if args.redo_all else "none" if args.keep_mismatched else "mismatched",
+                       tuple(args.exclude))
         dt.date(2000, args.default_month, args.default_day)
     except ValueError:
         print("Invalid --default-month/--default-day/--default-time", file=sys.stderr)
@@ -1126,10 +1193,23 @@ def main(argv=None) -> int:
         if tty:
             print(f"\r  {stage} {done}/{total}" if total else f"\r  {stage}", end="", flush=True)
 
+    root = args.folder if args.folder.is_dir() else args.folder.parent
+    for e in args.exclude:
+        if is_folder_path(e) and not any(Path(p).is_dir() for p in exclusion_rules(root, [e])[1]):
+            print(f"Note: --exclude {e}: there's no such folder in {root}, so it changes nothing.", file=sys.stderr)
+
     print(f"Scanning {args.folder} ...")
-    rows, c = plan(args.folder, opts, exiftool, progress=show)
+    skipped_folders: list[Path] = []
+    rows, c = plan(args.folder, opts, exiftool, progress=show, skipped_folders=skipped_folders)
     if tty:
         print("\r" + " " * 70 + "\r", end="")
+    if skipped_folders:
+        n = len(skipped_folders)
+        print(f"Left out {n} folder{'s' if n != 1 else ''} (--exclude):")
+        for d in skipped_folders[:20]:
+            print(f"  {d.relative_to(root)}")
+        if n > 20:
+            print(f"  ... and {n - 20} more")
     print_preview(rows, c, 0 if args.show_all else 100, args.details, args.set_file_time, backup)
     write_report(rows, args.report, args.set_file_time, backup)
     print(f"\nFull list: {args.report.resolve()}")
@@ -1201,6 +1281,7 @@ def main(argv=None) -> int:
     settings = {"Use folder names": "yes" if args.use_folder_names else "no",
                 "Year-only date": f"{args.default_day} {dt.date(2000, args.default_month, 1):%B}",
                 "Redo existing dates": REDO_LABELS[opts.redo],
+                "Folders left out": ", ".join(args.exclude) or "none",
                 "Worked on local copies": "yes" if args.local_copies else "no"}
     html_path, csv_path = save_run_report(rows, args.folder.resolve(), started, dt.datetime.now(), backup,
                                           args.set_file_time, settings,
