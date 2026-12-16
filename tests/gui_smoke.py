@@ -107,6 +107,15 @@ class AutoExcludeDialog(g.ExcludeDialog):
         self.after(400, self._fill)
 
     def _fill(self):
+        self.name.set("Not this one")  # added by mistake, then removed
+        self.add_name()
+        self.box.selection_set(0)
+        self.box.event_generate("<<ListboxSelect>>")
+        self.update()
+        check("Remove is enabled when a left-out folder is selected",
+              str(self.remove_btn.cget("state")) == "normal" and self.box.curselection() == (0,))
+        self.remove_btn.invoke()
+        check("Remove takes the selected folder off the list", self.items == [] and self.box.size() == 0)
         self.name.set("1980S SCANS")   # a name matches whatever its case
         self.add_name()
         self.name.set("sub/1987")      # a path inside the photos folder

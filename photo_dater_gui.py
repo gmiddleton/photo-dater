@@ -247,8 +247,10 @@ class ExcludeDialog(tk.Toplevel):
         b.pack(fill="x", pady=(14, 0))
         ttk.Button(b, text="Cancel", command=self.destroy).pack(side="right")
         ttk.Button(b, text="OK", style="Primary.TButton", command=self.ok).pack(side="right", padx=8)
-        self.box.bind("<<ListboxSelect>>", lambda e: self.refresh())
-        self.box.bind("<Delete>", lambda e: self.remove())
+        self.box.bind("<<ListboxSelect>>", lambda e: self.update_remove())
+        self.box.bind("<Button-1>", lambda e: self.box.focus_set(), add="+")   # so Delete works after a click
+        for key in ("<Delete>", "<BackSpace>"):
+            self.box.bind(key, lambda e: self.remove())
         self.bind("<Escape>", lambda e: self.destroy())
         self.refresh()
         self.update_idletasks()
@@ -263,6 +265,9 @@ class ExcludeDialog(tk.Toplevel):
         self.box.delete(0, "end")
         for e in self.items:
             self.box.insert("end", core.describe_exclusion(e, self.photos))
+        self.update_remove()
+
+    def update_remove(self):
         self.remove_btn.config(state="normal" if self.box.curselection() else "disabled")
 
     def add(self, entry: str):
@@ -274,8 +279,21 @@ class ExcludeDialog(tk.Toplevel):
     def add_folder(self):
         start = str(self.photos) if self.photos and self.photos.is_dir() else ""
         path = ask_folder(self, start, "Choose a folder to leave out")
-        if path:
-            self.add(os.path.normpath(path))
+        if not path:
+            return
+        path = os.path.normpath(path)
+        if self.photos and self.photos.is_dir():
+            same = core.same_folder_in(self.photos, path)
+            if same is None:
+                messagebox.showwarning(
+                    "Leave out folders",
+                    f"“{path}” isn't inside your photos folder ({self.photos}), so leaving it out "
+                    f"wouldn't change anything.\n\nTo leave out every folder called "
+                    f"“{Path(path).name}”, type its name under Folder name and click Add name.", parent=self)
+                self.name.set(Path(path).name)
+                return
+            path = os.path.normpath(str(same))
+        self.add(path)
 
     def add_name(self):
         name = self.name.get().strip().strip("/\\")
