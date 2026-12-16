@@ -697,10 +697,36 @@ class App:
         d = ExcludeDialog(self.root, self.exclude, self.folder.get().strip())
         self.root.wait_window(d)
         if d.result is not None and d.result != self.exclude:
+            old = self.exclude
+            preview_is_current = (self.rows and self.planned_with == self.settings_key() and not any(
+                r["action"] in ("written", "redone", "FAILED") for r in self.rows))
             self.exclude = d.result
             self.save_settings()
             self.show_exclude()
+            if preview_is_current:
+                if set(old) <= set(self.exclude):
+                    self.leave_out_from_preview()   # only more left out: just take those photos off the list
+                else:
+                    self.preview()                  # photos that were left out before need reading now
             self.refresh_buttons()
+
+    def leave_out_from_preview(self):
+        """Take the photos in newly left-out folders off the current preview (no need to scan again)."""
+        root = Path(self.folder.get().strip()).expanduser()
+        kept, folders = core.leave_out(self.rows, root, self.exclude)
+        gone = len(self.rows) - len(kept)
+        still_listed = {id(r) for r in kept}
+        for r in self.rows:
+            if id(r) not in still_listed:
+                self.overrides.pop(r["file"], None)
+        self.rows, self.planned_with = kept, self.settings_key()
+        self.fill_table()
+        if not self.rows:
+            self.status.config(text="No photos left to check - they're all in left-out folders.")
+        else:
+            self.status.config(text="PREVIEW - nothing changed yet." + (
+                f" Took {plural(gone, 'photo')} in {plural(len(folders), 'left-out folder')} off the list."
+                if gone else ""))
 
     def counts(self) -> dict:
         return core.count(self.rows)

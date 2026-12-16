@@ -39,7 +39,7 @@ from pathlib import Path
 
 # Raise for every fix (1.4.2) or new feature (1.5.0) - see CLAUDE.md. Keep this line exactly
 # in this form: build-deb.sh, mac/ and windows/ read the number from it.
-__version__ = "1.11.1"
+__version__ = "1.11.2"
 try:  # the build scripts record which git commit a package was built from
     from _build_info import BUILD as __build__
 except ImportError:
@@ -223,6 +223,34 @@ def describe_exclusion(entry: str, root: Path | None = None) -> str:
     return entry
 
 
+def _is_left_out(folder: Path, names: list[str], paths: set[str]) -> bool:
+    return any(fnmatch.fnmatchcase(_fold_name(folder.name), n) for n in names) or bool(paths and _norm(folder) in paths)
+
+
+def leave_out(rows: list[dict], root: Path, exclude) -> tuple[list[dict], list[Path]]:
+    """Take the photos in left-out folders off a preview that was made before they were left out, without
+    scanning again. Returns (the rows to keep, the folders whose photos were taken off)."""
+    names, paths = exclusion_rules(root, exclude)
+    kept, folders = [], set()
+    for r in rows:
+        try:
+            rel = Path(r["file"]).parent.relative_to(root)
+        except ValueError:
+            kept.append(r)
+            continue
+        folder, hit = root, None
+        for part in rel.parts:
+            folder = folder / part
+            if _is_left_out(folder, names, paths):
+                hit = folder
+                break
+        if hit is None:
+            kept.append(r)
+        else:
+            folders.add(hit)
+    return kept, sorted(folders)
+
+
 def iter_files(root: Path, include_videos: bool, exclude=(), skipped: list | None = None):
     """Every photo under root (or root itself if it's a file), leaving out hidden/NAS system folders and
     the folders in exclude (see exclusion_rules). The folders left out because of exclude are added to
@@ -234,7 +262,7 @@ def iter_files(root: Path, include_videos: bool, exclude=(), skipped: list | Non
     names, paths = exclusion_rules(root, exclude)
 
     def excluded(dirpath: str, d: str) -> bool:
-        if any(fnmatch.fnmatchcase(_fold_name(d), n) for n in names) or (paths and _norm(Path(dirpath) / d) in paths):
+        if _is_left_out(Path(dirpath) / d, names, paths):
             if skipped is not None:
                 skipped.append(Path(dirpath) / d)
             return True

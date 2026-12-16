@@ -106,7 +106,14 @@ class AutoExcludeDialog(g.ExcludeDialog):
         super().__init__(*a, **k)
         self.after(400, self._fill)
 
+    clear = False   # set to take everything off the list instead
+
     def _fill(self):
+        if self.clear:
+            self.box.selection_set(0, "end")
+            self.remove()
+            self.after(200, self.ok)
+            return
         self.name.set("Not this one")  # added by mistake, then removed
         self.add_name()
         self.box.selection_set(0)
@@ -257,10 +264,20 @@ def App(root):
         check("undo restored the original date", tag("1998 scan.jpg", "EXIF:DateTimeOriginal") == "2015:03:03 09:00:00")
         check("undo removed the backups", not list(folder.rglob("*_original")))
         app.overrides.clear()
+        app.preview()
+        wait(lambda: not app.busy, step3b)
+
+    def step3b():
         app.edit_exclude()   # AutoExcludeDialog leaves out "1980s scans" and "sub/1987"
         check("left-out folders are shown in the options", app.exclude == ["1980S SCANS", "sub/1987"]
               and app.exclude_label.cget("text") == "1980S SCANS, sub/1987")
-        check("leaving folders out asks for a new preview", "Preview again" in app.summary.cget("text"))
+        rels = [r["rel"] for r in app.rows]
+        check("leaving folders out takes their photos off the preview straight away",
+              not app.busy and len(rels) == len(PHOTOS) - 2 and not any(r.startswith("sub") for r in rels)
+              and "Preview again" not in app.summary.cget("text")
+              and "Took 2 photos in 2 left-out folders off the list" in app.status.cget("text")
+              and str(app.write_btn.cget("state")) == "normal")
+        shot(root, "6-folders-left-out")
         app.preview()
         wait(lambda: not app.busy, step4)
 
@@ -269,7 +286,14 @@ def App(root):
         check("photos in left-out folders aren't listed",
               len(rels) == len(PHOTOS) - 2 and not any(r.startswith("sub") for r in rels))
         check("status says how many folders were left out", "2 folders left out" in app.status.cget("text"))
-        shot(root, "6-folders-left-out")
+        AutoExcludeDialog.clear = True
+        app.edit_exclude()   # takes both off the list again
+        check("no longer leaving folders out previews again by itself", app.exclude == [] and app.busy)
+        wait(lambda: not app.busy, step5)
+
+    def step5():
+        check("...and lists their photos again", len(app.rows) == len(PHOTOS)
+              and "Preview again" not in app.summary.cget("text"))
         app.close()
 
     def step0():
