@@ -100,6 +100,13 @@ def main() -> int:
         check("--exclude leaves out a folder by name (any case) and one by path",
               rc3 == 0 and "Left out 2 folders" in out3 and "3 photos will get a date" in out3
               and "party.jpg" not in out3 and "tintype" not in out3)
+        # the same share reached by another path (KDE mounts network folders under
+        # /run/user/1000/kio-fuse-XXXXXX/..., and XXXXXX changes each session); extra spaces in a name
+        other_route = Path(tmp) / "kio-fuse-old" / "smb" / "nas" / "photos" / "sub" / "1987"
+        rc4, out4 = run("--preview", "--use-folder-names", "--exclude", "1980s  scans ", "--exclude", str(other_route))
+        check("--exclude also works for the folder reached by another path, and ignores extra spaces",
+              rc4 == 0 and "Left out 2 folders" in out4 and "3 photos will get a date" in out4
+              and "party.jpg" not in out4 and "tintype" not in out4 and "no such folder" not in out4)
 
         test_dir = Path(tmp) / "test copies"
         rc, out = run("--test", str(test_dir), "--redo-mismatched", "--use-folder-names")

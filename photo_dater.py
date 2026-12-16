@@ -33,12 +33,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
 # Raise for every fix (1.4.2) or new feature (1.5.0) - see CLAUDE.md. Keep this line exactly
 # in this form: build-deb.sh, mac/ and windows/ read the number from it.
-__version__ = "1.11.0"
+__version__ = "1.11.2"
 try:  # the build scripts record which git commit a package was built from
     from _build_info import BUILD as __build__
 except ImportError:
@@ -152,13 +153,44 @@ def is_folder_path(entry: str) -> bool:
     return "/" in entry or "\\" in entry or entry.startswith("~") or os.path.isabs(entry)
 
 
+def _fold_name(name: str) -> str:
+    """A folder name for comparing: any case, any run of spaces, and accents however they're stored."""
+    return unicodedata.normalize("NFC", " ".join(name.split())).casefold()
+
+
+def _inside(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def same_folder_in(root: Path, path) -> Path | None:
+    """The folder inside root that path means, or None.
+
+    Usually that's path itself. But a network share can be reached by more than one path (on KDE it is
+    mounted under /run/user/1000/kio-fuse-XXXXXX/..., and the random part changes each session), so a
+    folder picked one way may not be inside the photos folder as it was opened another way. Then, if
+    path goes through a folder with the photos folder's name, the rest of it is looked for inside root:
+    .../kio-fuse-abc/smb/nas/photo/Holidays is root/Holidays when root is .../kio-fuse-xyz/smb/nas/photo.
+    """
+    p = Path(path).expanduser()
+    if _inside(_norm(p), _norm(root)):
+        return p
+    parts = p.parts
+    for i, part in enumerate(parts[:-1]):
+        if _fold_name(part) == _fold_name(root.name):
+            candidate = root.joinpath(*parts[i + 1:])
+            if candidate.is_dir():
+                return candidate
+    return None
+
+
 def exclusion_rules(root: Path, exclude) -> tuple[list[str], set[str]]:
     """Split the folders to leave out into (name patterns, normalised folder paths).
 
     - A name or pattern ("Screenshots", "*edits*") skips every folder with that name, at any depth.
-      Case doesn't matter.
+      Case and extra spaces don't matter.
     - A path ("Holidays/2019 prints", "/mnt/nas/photos/Scans") skips that one folder. A relative path is
-      taken from the photos folder (and, for paths typed in a terminal, from the current folder too).
+      taken from the photos folder (and, for paths typed in a terminal, from the current folder too). An
+      absolute path that reaches the photos folder by another route also counts (see same_folder_in).
     Either way, everything inside a skipped folder is skipped too.
     """
     names, paths = [], set()
@@ -171,8 +203,12 @@ def exclusion_rules(root: Path, exclude) -> tuple[list[str], set[str]]:
             paths.add(_norm(p if p.is_absolute() else root / p))
             if not p.is_absolute():
                 paths.add(_norm(p))
+            elif root.is_dir():
+                same = same_folder_in(root, p)
+                if same is not None:
+                    paths.add(_norm(same))
         else:
-            names.append(e.lower())
+            names.append(_fold_name(e))
     return names, paths
 
 
@@ -187,6 +223,34 @@ def describe_exclusion(entry: str, root: Path | None = None) -> str:
     return entry
 
 
+def _is_left_out(folder: Path, names: list[str], paths: set[str]) -> bool:
+    return any(fnmatch.fnmatchcase(_fold_name(folder.name), n) for n in names) or bool(paths and _norm(folder) in paths)
+
+
+def leave_out(rows: list[dict], root: Path, exclude) -> tuple[list[dict], list[Path]]:
+    """Take the photos in left-out folders off a preview that was made before they were left out, without
+    scanning again. Returns (the rows to keep, the folders whose photos were taken off)."""
+    names, paths = exclusion_rules(root, exclude)
+    kept, folders = [], set()
+    for r in rows:
+        try:
+            rel = Path(r["file"]).parent.relative_to(root)
+        except ValueError:
+            kept.append(r)
+            continue
+        folder, hit = root, None
+        for part in rel.parts:
+            folder = folder / part
+            if _is_left_out(folder, names, paths):
+                hit = folder
+                break
+        if hit is None:
+            kept.append(r)
+        else:
+            folders.add(hit)
+    return kept, sorted(folders)
+
+
 def iter_files(root: Path, include_videos: bool, exclude=(), skipped: list | None = None):
     """Every photo under root (or root itself if it's a file), leaving out hidden/NAS system folders and
     the folders in exclude (see exclusion_rules). The folders left out because of exclude are added to
@@ -198,7 +262,7 @@ def iter_files(root: Path, include_videos: bool, exclude=(), skipped: list | Non
     names, paths = exclusion_rules(root, exclude)
 
     def excluded(dirpath: str, d: str) -> bool:
-        if any(fnmatch.fnmatchcase(d.lower(), n) for n in names) or (paths and _norm(Path(dirpath) / d) in paths):
+        if _is_left_out(Path(dirpath) / d, names, paths):
             if skipped is not None:
                 skipped.append(Path(dirpath) / d)
             return True
