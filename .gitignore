@@ -4,3 +4,4 @@ __pycache__/
 photo_dater_report.csv
 *_original
 _build_info.py
+.DS_Store
